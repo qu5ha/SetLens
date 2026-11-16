@@ -1,0 +1,15 @@
+﻿.venv/
+.tools/
+node_modules/
+dist/
+.setlens/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.tsbuildinfo
+*.db
+*.sqlite
+*.sqlite3
+/docx_qa/
+/datasets/
+/data/
