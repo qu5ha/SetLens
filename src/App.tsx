@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, BarChart3, Check, CheckCheck, ChevronDown, CircleHelp, Clock3, Database, FileBarChart, FolderOpen, Gauge, Image, Layers3, ListChecks, LoaderCircle, Menu, Plus, RefreshCw, Search, Settings2, ShieldAlert, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
-const API='http://127.0.0.1:8000/api'
+const API=`${import.meta.env.VITE_API_URL||'http://127.0.0.1:8000'}/api`
 type Project={id:string,name:string,dataset_path:string|null,image_count:number,run_count:number,pending_reviews:number}
 type Page='overview'|'dataset'|'analysis'|'results'|'review'|'reports'|'modules'|'settings'
 type Item={id:number,file_name:string,file_path:string,class_name:string,validation_status:string,risk:number|null,detectors:string|null,reasons:string|null,review_status:string|null,width:number|null,height:number|null,size:number|null,review_reason:string|null}
@@ -33,7 +33,7 @@ export default function App(){
   const download=(kind:string)=>{if(project)window.open(`${API}/projects/${project.id}/${kind}`,'_blank')}
 
   return <div className="shell">
-    <aside className="sidebar"><div className="brand"><div className="brand-mark">S</div><div><strong>SetLens</strong><small>DATASET INSPECTION</small></div></div>
+    <aside className="sidebar"><div className="brand"><div className="brand-mark"><img className="brand-image" src="/setlens-mark.svg" alt="" aria-hidden="true" /></div><div><strong>SetLens</strong><small>DATASET INSPECTION</small></div></div>
       <div className="side-label">РАБОЧЕЕ ПРОСТРАНСТВО</div><div className="project-switch"><FolderOpen size={16}/><select value={project?.id||''} onChange={e=>setProject(projects.find(p=>p.id===e.target.value)||null)}><option value="" disabled>Выберите проект</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><ChevronDown size={14}/></div>
       <button className="new-project" onClick={()=>setModal(true)}><Plus size={16}/>Новый проект</button>
       <div className="side-label nav-label">АНАЛИЗ ДАННЫХ</div><nav>{nav.map(n=>{const Icon=n.icon;return <button key={n.id} className={`nav-item ${page===n.id?'selected':''}`} onClick={()=>go(n.id)}><Icon size={17}/><span>{n.label}</span>{n.id==='review'&&project&&summary?.reviews?.pending>0&&<b className="nav-count">{fmt(summary.reviews.pending)}</b>}</button>})}</nav>
