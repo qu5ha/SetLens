@@ -13,3 +13,8 @@ __pycache__/
 /docx_qa/
 /datasets/
 /data/
+/build/
+/release/
+models/*.onnx
+~$*
+*.log
