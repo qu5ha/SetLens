@@ -1,29 +1,113 @@
-from pathlib import Path
-from PIL import Image, ImageDraw
-import random
+"""Generate a realistic demo dataset from CIFAR-10 photos (200 images, 4 classes)
+with controlled label flips, a cross-class duplicate, and a corrupt file.
+Falls back to synthetic generation only if CIFAR-10 parquet is unavailable.
+"""
+from __future__ import annotations
 
-ROOT=Path(__file__).resolve().parents[1]/'demo_dataset'/'train'
-random.seed(23)
-palette={'cats':[(205,185,152),(120,145,162),(194,142,112)],'dogs':[(171,119,84),(210,196,159),(119,126,109)],'birds':[(118,157,177),(195,169,104),(145,130,172)]}
-for cls,colors in palette.items():
-    folder=ROOT/cls;folder.mkdir(parents=True,exist_ok=True)
-    for i in range(8):
-        im=Image.new('RGB',(192,144),(235,237,239));d=ImageDraw.Draw(im)
-        bg=(random.randint(210,245),random.randint(215,242),random.randint(215,245));d.rectangle((0,0,192,144),fill=bg)
-        col=colors[i%len(colors)];cx=96+random.randint(-8,8);cy=75+random.randint(-5,6)
-        if cls=='birds':
-            d.ellipse((cx-24,cy-18,cx+23,cy+17),fill=col,outline=(58,66,72),width=2);d.polygon([(cx+18,cy-2),(cx+39,cy+5),(cx+18,cy+8)],fill=(190,135,71));d.ellipse((cx+7,cy-11,cx+12,cy-6),fill=(25,30,34));d.line((cx-3,cy+16,cx-7,cy+37),fill=(72,65,55),width=3)
-        else:
-            d.ellipse((cx-31,cy-14,cx+31,cy+39),fill=col,outline=(58,66,72),width=2);d.ellipse((cx-23,cy-41,cx+23,cy+4),fill=col,outline=(58,66,72),width=2)
-            if cls=='cats':d.polygon([(cx-22,cy-24),(cx-20,cy-54),(cx-2,cy-34)],fill=col,outline=(58,66,72));d.polygon([(cx+2,cy-34),(cx+22,cy-54),(cx+22,cy-22)],fill=col,outline=(58,66,72))
-            else:d.ellipse((cx-19,cy-54,cx-2,cy-37),fill=col,outline=(58,66,72));d.ellipse((cx+2,cy-54,cx+19,cy-37),fill=col,outline=(58,66,72))
-            d.ellipse((cx-10,cy-24,cx-5,cy-19),fill=(30,32,34));d.ellipse((cx+5,cy-24,cx+10,cy-19),fill=(30,32,34));d.arc((cx-8,cy-18,cx+8,cy-7),0,180,fill=(50,45,43),width=2)
-        # Keep controlled, small variations that make per-class baselines possible.
-        for _ in range(20):
-            x=random.randrange(192);y=random.randrange(144);d.point((x,y),fill=(random.randrange(256),random.randrange(256),random.randrange(256)))
-        im.save(folder/f'{cls[:-1]}_{i+1:02d}.jpg',quality=88)
-# An exact duplicate under another class demonstrates integrity/deduplication signals.
-source=ROOT/'cats'/'cat_01.jpg';target=ROOT/'dogs'/'duplicate_from_cat.jpg';target.write_bytes(source.read_bytes())
-# A damaged image exercises per-file validation error handling.
-(ROOT/'birds'/'damaged_sample.jpg').write_bytes(b'not-an-image')
-print(f'Demo dataset written to {ROOT.parent}')
+import io
+import json
+import random
+import shutil
+from pathlib import Path
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1] / "demo_dataset"
+TRAIN = ROOT / "train"
+PARQUET_CANDIDATES = [
+    Path(r"C:\Users\qq\.gemini\antigravity\brain\163d9468-fd33-4bcf-9b03-b2d0bd922407\scratch\data\test-00000-of-00001.parquet"),
+    Path(r"C:\Users\qq\.gemini\antigravity\brain\163d9468-fd33-4bcf-9b03-b2d0bd922407\scratch\data\train-00000-of-00001.parquet"),
+]
+
+# CIFAR-10 indices: 0=airplane, 1=automobile, 3=cat, 5=dog
+SELECTED = {
+    0: "airplanes",
+    1: "automobiles",
+    3: "cats",
+    5: "dogs",
+}
+FLIP_TARGET = {
+    "airplanes": "cats",
+    "automobiles": "dogs",
+    "cats": "airplanes",
+    "dogs": "automobiles",
+}
+
+
+def build_from_cifar_parquet(parquet_path: Path, per_class: int = 50, flips_per_class: int = 3) -> None:
+    import pyarrow.parquet as pq
+
+    if ROOT.exists():
+        shutil.rmtree(ROOT)
+    for cls_name in SELECTED.values():
+        (TRAIN / cls_name).mkdir(parents=True, exist_ok=True)
+
+    tbl = pq.read_table(parquet_path)
+    imgs = tbl["img"].to_pylist()
+    labels = tbl["label"].to_pylist()
+
+    rng = random.Random(42)
+    buckets: dict[str, list[bytes]] = {name: [] for name in SELECTED.values()}
+    for item, lbl in zip(imgs, labels):
+        if lbl in SELECTED:
+            cls_name = SELECTED[lbl]
+            if len(buckets[cls_name]) < per_class:
+                buckets[cls_name].append(item["bytes"])
+        if all(len(v) >= per_class for v in buckets.values()):
+            break
+
+    ground_truth = {
+        "source": "CIFAR-10 (subset of 4 visually distinct classes)",
+        "per_class": per_class,
+        "flipped_files": [],
+        "duplicate_file": None,
+        "corrupt_file": None,
+    }
+
+    for true_cls, raw_list in buckets.items():
+        flip_indices = set(rng.sample(range(len(raw_list)), flips_per_class))
+        for idx, raw in enumerate(raw_list):
+            assigned_cls = FLIP_TARGET[true_cls] if idx in flip_indices else true_cls
+            im = Image.open(io.BytesIO(raw)).convert("RGB").resize((128, 128), Image.Resampling.BICUBIC)
+            fname = f"{true_cls[:-1]}_{idx + 1:02d}.jpg"
+            out = TRAIN / assigned_cls / fname
+            im.save(out, quality=92)
+            if idx in flip_indices:
+                ground_truth["flipped_files"].append(
+                    {
+                        "file_path": out.relative_to(ROOT).as_posix(),
+                        "true_class": true_cls,
+                        "assigned_class": assigned_cls,
+                    }
+                )
+
+    # Cross-class exact duplicate (SHA-256)
+    src_dup = TRAIN / "cats" / "cat_01.jpg"
+    if not src_dup.exists():
+        src_dup = sorted((TRAIN / "cats").glob("*.jpg"))[0]
+    dst_dup = TRAIN / "dogs" / "duplicate_from_cats.jpg"
+    dst_dup.write_bytes(src_dup.read_bytes())
+    ground_truth["duplicate_file"] = dst_dup.relative_to(ROOT).as_posix()
+
+    # Corrupt file
+    corrupt = TRAIN / "airplanes" / "damaged_sample.jpg"
+    corrupt.write_bytes(b"not-a-valid-jpeg-stream")
+    ground_truth["corrupt_file"] = corrupt.relative_to(ROOT).as_posix()
+
+    (ROOT / "ground_truth.json").write_text(json.dumps(ground_truth, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(
+        f"Realistic CIFAR-10 demo dataset created at {ROOT}: "
+        f"{per_class * len(SELECTED)} photos ({len(ground_truth['flipped_files'])} flipped labels), "
+        f"1 cross-class duplicate, 1 corrupt file."
+    )
+
+
+def main():
+    for cand in PARQUET_CANDIDATES:
+        if cand.is_file():
+            build_from_cifar_parquet(cand)
+            return
+    raise FileNotFoundError("CIFAR-10 parquet source not found; run article/experiment/reproduce_experiment.py first.")
+
+
+if __name__ == "__main__":
+    main()

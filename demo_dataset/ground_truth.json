@@ -1,0 +1,68 @@
+{
+  "source": "CIFAR-10 (subset of 4 visually distinct classes)",
+  "per_class": 50,
+  "flipped_files": [
+    {
+      "file_path": "train/cats/airplane_02.jpg",
+      "true_class": "airplanes",
+      "assigned_class": "cats"
+    },
+    {
+      "file_path": "train/cats/airplane_08.jpg",
+      "true_class": "airplanes",
+      "assigned_class": "cats"
+    },
+    {
+      "file_path": "train/cats/airplane_41.jpg",
+      "true_class": "airplanes",
+      "assigned_class": "cats"
+    },
+    {
+      "file_path": "train/dogs/automobile_16.jpg",
+      "true_class": "automobiles",
+      "assigned_class": "dogs"
+    },
+    {
+      "file_path": "train/dogs/automobile_18.jpg",
+      "true_class": "automobiles",
+      "assigned_class": "dogs"
+    },
+    {
+      "file_path": "train/dogs/automobile_48.jpg",
+      "true_class": "automobiles",
+      "assigned_class": "dogs"
+    },
+    {
+      "file_path": "train/airplanes/cat_09.jpg",
+      "true_class": "cats",
+      "assigned_class": "airplanes"
+    },
+    {
+      "file_path": "train/airplanes/cat_15.jpg",
+      "true_class": "cats",
+      "assigned_class": "airplanes"
+    },
+    {
+      "file_path": "train/airplanes/cat_48.jpg",
+      "true_class": "cats",
+      "assigned_class": "airplanes"
+    },
+    {
+      "file_path": "train/automobiles/dog_07.jpg",
+      "true_class": "dogs",
+      "assigned_class": "automobiles"
+    },
+    {
+      "file_path": "train/automobiles/dog_44.jpg",
+      "true_class": "dogs",
+      "assigned_class": "automobiles"
+    },
+    {
+      "file_path": "train/automobiles/dog_48.jpg",
+      "true_class": "dogs",
+      "assigned_class": "automobiles"
+    }
+  ],
+  "duplicate_file": "train/dogs/duplicate_from_cats.jpg",
+  "corrupt_file": "train/airplanes/damaged_sample.jpg"
+}

@@ -1,7 +1,7 @@
 [project]
 name = "setlens"
-version = "0.1.0"
-description = "Local dataset quality and poisoning signal review tool"
+version = "0.2.0"
+description = "Local desktop dataset quality and label-flip poisoning inspection tool"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1",
@@ -10,6 +10,9 @@ dependencies = [
   "pillow>=11,<13",
   "numpy>=2,<3",
   "scikit-learn>=1.6,<2",
+  "cleanlab>=2.9,<3",
+  "onnxruntime>=1.20,<2",
+  "pywebview>=6,<7",
   "python-multipart>=0.0.20,<1",
   "reportlab>=4.2,<5",
 ]
@@ -18,4 +21,4 @@ dependencies = [
 package = false
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "httpx>=0.28,<1"]
+dev = ["pytest>=8,<10", "httpx>=0.28,<1", "pyinstaller>=6,<7"]
