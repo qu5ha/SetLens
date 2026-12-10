@@ -34,7 +34,7 @@ from sklearn.ensemble import IsolationForest
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import Normalizer
 
 from backend.features import (
     MODEL_NAME_ONNX,
@@ -43,7 +43,7 @@ from backend.features import (
     is_onnx_available,
 )
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_ROOT = bundle_root()
 DIST_DIR = BUNDLE_ROOT / "dist"
@@ -582,9 +582,10 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
 
         id_to_idx: dict[int, int] = {}
         X = np.empty((0, 1), dtype=np.float32)
+        given_prob_by_id: dict[int, float] = {}
 
         if need_embeddings:
-            _update_job(run_id, stage="Извлечение визуальных признаков (ResNet18 ONNX)", progress=5)
+            _update_job(run_id, stage="Извлечение визуальных признаков (ResNet18 ONNX 224×224)", progress=5)
             items_for_emb = [
                 (r["id"], (base / r["file_path"]).resolve(), r["file_hash"] or "")
                 for r in usable
@@ -606,7 +607,7 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
         if cancel_event.is_set():
             raise InterruptedError("Анализ отменён пользователем")
 
-        # 1. Confident Learning (Cleanlab) + Stratified K-Fold OOF
+        # 1. Confident Learning (Cleanlab) + Stratified K-Fold OOF on L2-normalized ResNet18 embeddings
         if "label_quality" in detectors and len(id_to_idx) >= 4:
             subset = [r for r in usable if r["id"] in id_to_idx]
             classes = sorted({r["class_name"] for r in subset})
@@ -624,12 +625,15 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
                     X_sub = X[ix]
                     pipe = Pipeline(
                         [
-                            ("scaler", StandardScaler()),
-                            ("clf", LogisticRegression(max_iter=1000, C=0.1, random_state=42)),
+                            ("norm", Normalizer(norm="l2")),
+                            ("clf", LogisticRegression(max_iter=1000, C=5.0, random_state=42)),
                         ]
                     )
                     cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
                     pred_probs = cross_val_predict(pipe, X_sub, y, cv=cv, method="predict_proba", n_jobs=1)
+
+                    for pos_i, rec_i in enumerate(subset):
+                        given_prob_by_id[rec_i["id"]] = float(pred_probs[pos_i, y[pos_i]])
 
                     if cancel_event.is_set():
                         raise InterruptedError("Анализ отменён пользователем")
@@ -643,7 +647,7 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
                     issue_indices = find_label_issues(
                         labels=y,
                         pred_probs=pred_probs,
-                        filter_by="prune_by_noise_rate",
+                        filter_by="both",
                         return_indices_ranked_by="self_confidence",
                         n_jobs=1,
                     )
@@ -690,40 +694,52 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
         if cancel_event.is_set():
             raise InterruptedError("Анализ отменён пользователем")
 
-        # 2. Class-wise visual anomalies (Isolation Forest on ResNet18 embeddings)
+        # 2. Class-wise visual anomalies (Isolation Forest on L2-normalized ResNet18 embeddings)
+        # Uses robust z-score gating so clean homogeneous classes do not generate false 100% alerts.
         if "visual_anomaly" in detectors and len(id_to_idx) >= 4:
             _update_job(run_id, stage="Поиск визуальных аномалий (Isolation Forest)", progress=82)
             for cls in sorted({r["class_name"] for r in valid_only}):
                 if cancel_event.is_set():
                     raise InterruptedError("Анализ отменён пользователем")
                 subset = [r for r in valid_only if r["class_name"] == cls and r["id"] in id_to_idx]
-                if len(subset) < 4:
+                if len(subset) < 6:
                     continue
                 ix = [id_to_idx[r["id"]] for r in subset]
                 mat = X[ix]
+                norms = np.linalg.norm(mat, axis=1, keepdims=True)
+                mat_norm = mat / np.maximum(norms, 1e-8)
                 cont = min(float(config["contamination"]), max(1.0 / len(subset), 0.01))
                 cont = min(cont, 0.49)
-                model = IsolationForest(n_estimators=100, contamination=cont, random_state=17, n_jobs=1).fit(mat)
-                raw_scores = -model.score_samples(mat)
-                lo, hi = float(raw_scores.min()), float(raw_scores.max())
-                norm_scores = (raw_scores - lo) / (hi - lo + 1e-9)
-                preds = model.predict(mat)
-                for r, s, pred in zip(subset, norm_scores, preds):
-                    if pred == -1:
+                model = IsolationForest(n_estimators=100, contamination=cont, random_state=17, n_jobs=1).fit(mat_norm)
+                raw_scores = -model.score_samples(mat_norm)
+                med = float(np.median(raw_scores))
+                mad = float(np.median(np.abs(raw_scores - med)))
+                scale = max(1.4826 * mad, float(np.std(raw_scores)), 1e-6)
+                z_scores = (raw_scores - med) / scale
+                preds = model.predict(mat_norm)
+                for r, z, pred in zip(subset, z_scores, preds):
+                    if pred == -1 and z >= 2.2:
+                        # Cap visual_anomaly below explicit label flips (max 0.78)
+                        anom_score = float(min(0.78, max(0.45, 0.45 + 0.11 * (float(z) - 2.2))))
                         detections.append(
                             (
                                 r["id"],
                                 "visual_anomaly",
-                                float(max(0.55, min(1.0, s))),
-                                f"Изображение визуально выбивается из типичных примеров класса «{cls}»",
-                                {"method": "Isolation Forest", "extractor": extractor_name, "anomaly_score": round(float(s), 4)},
+                                anom_score,
+                                f"Изображение статистически выбивается из типичных примеров класса «{cls}» (z={float(z):.1f})",
+                                {
+                                    "method": "Isolation Forest",
+                                    "extractor": extractor_name,
+                                    "z_score": round(float(z), 2),
+                                    "anomaly_score": round(anom_score, 4),
+                                },
                             )
                         )
 
         if cancel_event.is_set():
             raise InterruptedError("Анализ отменён пользователем")
 
-        # 3. Exact duplicate detection via SHA-256
+        # 3. Exact duplicate detection via SHA-256 (with OOF-aware anchor selection for cross-class duplicates)
         if "duplicates" in detectors:
             _update_job(run_id, stage="Проверка полных дубликатов (SHA-256)", progress=91)
             groups: dict[str, list[dict]] = {}
@@ -732,8 +748,41 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
                     groups.setdefault(r["file_hash"], []).append(r)
             for grp in groups.values():
                 if len(grp) > 1:
-                    anchor = grp[0]
-                    for r in grp[1:]:
+                    is_cross_class = len({r["class_name"] for r in grp}) > 1
+                    if is_cross_class and any(r["id"] in given_prob_by_id for r in grp):
+                        # Keep the copy whose assigned class matches model OOF prediction best as anchor
+                        ordered = sorted(
+                            grp,
+                            key=lambda r: (given_prob_by_id.get(r["id"], -1.0), r["file_path"]),
+                            reverse=True,
+                        )
+                        anchor = ordered[0]
+                        flagged_dups = ordered[1:]
+                    elif is_cross_class:
+                        # No OOF scores available: flag all conflicting copies for auditor review
+                        ordered = sorted(grp, key=lambda r: r["file_path"])
+                        for idx_d, r in enumerate(ordered):
+                            other = ordered[1] if idx_d == 0 else ordered[0]
+                            detections.append(
+                                (
+                                    r["id"],
+                                    "duplicates",
+                                    0.95,
+                                    f"Кросс-классовый дубликат (SHA-256): совпадает с файлом в классе «{other['class_name']}» ({other['file_path']})",
+                                    {
+                                        "duplicate_of": other["file_path"],
+                                        "duplicate_of_class": other["class_name"],
+                                        "cross_class": True,
+                                    },
+                                )
+                            )
+                        continue
+                    else:
+                        ordered = sorted(grp, key=lambda r: r["file_path"])
+                        anchor = ordered[0]
+                        flagged_dups = ordered[1:]
+
+                    for r in flagged_dups:
                         cross_class = r["class_name"] != anchor["class_name"]
                         if cross_class:
                             reason = f"Кросс-классовый дубликат (SHA-256) файла из класса «{anchor['class_name']}»: {anchor['file_path']}"

@@ -15,7 +15,7 @@ except ImportError:
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
-MODEL_NAME_ONNX = "resnet18_onnx_96"
+MODEL_NAME_ONNX = "resnet18_onnx_224"
 MODEL_NAME_FALLBACK = "pixel_fallback_544"
 
 _session_lock = threading.Lock()
@@ -64,7 +64,19 @@ def _get_session():
 
 def preprocess_image_onnx(path: Path) -> np.ndarray:
     with Image.open(path) as im:
-        im = ImageOps.exif_transpose(im).convert("RGB").resize((96, 96), Image.Resampling.BILINEAR)
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        # Standard ImageNet preprocessing: Resize shortest side to 256 + CenterCrop(224)
+        w, h = im.size
+        if w <= h:
+            new_w = 256
+            new_h = max(256, int(round(h * 256.0 / max(1, w))))
+        else:
+            new_h = 256
+            new_w = max(256, int(round(w * 256.0 / max(1, h))))
+        im = im.resize((new_w, new_h), Image.Resampling.BILINEAR)
+        left = (new_w - 224) // 2
+        top = (new_h - 224) // 2
+        im = im.crop((left, top, left + 224, top + 224))
         arr = np.asarray(im, dtype=np.float32) / 255.0
         chw = np.transpose(arr, (2, 0, 1))
         return (chw - IMAGENET_MEAN) / IMAGENET_STD

@@ -1,68 +1,68 @@
 {
-  "source": "CIFAR-10 (subset of 4 visually distinct classes)",
-  "per_class": 50,
+  "source": "TensorFlow Flowers (4 crisp high-res real photo classes, ~400px)",
+  "per_class": 60,
   "flipped_files": [
     {
-      "file_path": "train/cats/airplane_02.jpg",
-      "true_class": "airplanes",
-      "assigned_class": "cats"
+      "file_path": "train/sunflowers/daisy_05.jpg",
+      "true_class": "daisy",
+      "assigned_class": "sunflowers"
     },
     {
-      "file_path": "train/cats/airplane_08.jpg",
-      "true_class": "airplanes",
-      "assigned_class": "cats"
+      "file_path": "train/sunflowers/daisy_10.jpg",
+      "true_class": "daisy",
+      "assigned_class": "sunflowers"
     },
     {
-      "file_path": "train/cats/airplane_41.jpg",
-      "true_class": "airplanes",
-      "assigned_class": "cats"
+      "file_path": "train/sunflowers/daisy_46.jpg",
+      "true_class": "daisy",
+      "assigned_class": "sunflowers"
     },
     {
-      "file_path": "train/dogs/automobile_16.jpg",
-      "true_class": "automobiles",
-      "assigned_class": "dogs"
+      "file_path": "train/roses/dandelion_01.jpg",
+      "true_class": "dandelion",
+      "assigned_class": "roses"
     },
     {
-      "file_path": "train/dogs/automobile_18.jpg",
-      "true_class": "automobiles",
-      "assigned_class": "dogs"
+      "file_path": "train/roses/dandelion_14.jpg",
+      "true_class": "dandelion",
+      "assigned_class": "roses"
     },
     {
-      "file_path": "train/dogs/automobile_48.jpg",
-      "true_class": "automobiles",
-      "assigned_class": "dogs"
+      "file_path": "train/roses/dandelion_33.jpg",
+      "true_class": "dandelion",
+      "assigned_class": "roses"
     },
     {
-      "file_path": "train/airplanes/cat_09.jpg",
-      "true_class": "cats",
-      "assigned_class": "airplanes"
+      "file_path": "train/daisy/rose_04.jpg",
+      "true_class": "roses",
+      "assigned_class": "daisy"
     },
     {
-      "file_path": "train/airplanes/cat_15.jpg",
-      "true_class": "cats",
-      "assigned_class": "airplanes"
+      "file_path": "train/daisy/rose_24.jpg",
+      "true_class": "roses",
+      "assigned_class": "daisy"
     },
     {
-      "file_path": "train/airplanes/cat_48.jpg",
-      "true_class": "cats",
-      "assigned_class": "airplanes"
+      "file_path": "train/daisy/rose_30.jpg",
+      "true_class": "roses",
+      "assigned_class": "daisy"
     },
     {
-      "file_path": "train/automobiles/dog_07.jpg",
-      "true_class": "dogs",
-      "assigned_class": "automobiles"
+      "file_path": "train/dandelion/sunflower_40.jpg",
+      "true_class": "sunflowers",
+      "assigned_class": "dandelion"
     },
     {
-      "file_path": "train/automobiles/dog_44.jpg",
-      "true_class": "dogs",
-      "assigned_class": "automobiles"
+      "file_path": "train/dandelion/sunflower_41.jpg",
+      "true_class": "sunflowers",
+      "assigned_class": "dandelion"
     },
     {
-      "file_path": "train/automobiles/dog_48.jpg",
-      "true_class": "dogs",
-      "assigned_class": "automobiles"
+      "file_path": "train/dandelion/sunflower_43.jpg",
+      "true_class": "sunflowers",
+      "assigned_class": "dandelion"
     }
   ],
-  "duplicate_file": "train/dogs/duplicate_from_cats.jpg",
-  "corrupt_file": "train/airplanes/damaged_sample.jpg"
+  "duplicate_file": "train/roses/duplicate_from_sunflowers.jpg",
+  "corrupt_file": "train/daisy/damaged_sample.jpg"
 }

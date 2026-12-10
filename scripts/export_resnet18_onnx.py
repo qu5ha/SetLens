@@ -14,7 +14,7 @@ def main():
     model.fc = torch.nn.Identity()
     model.eval()
 
-    dummy = torch.randn(2, 3, 96, 96, dtype=torch.float32)
+    dummy = torch.randn(2, 3, 224, 224, dtype=torch.float32)
     torch.onnx.export(
         model,
         dummy,
