@@ -1,29 +1,31 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Activity,
   AlertTriangle,
+  Archive,
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
   Check,
   CheckCheck,
   ChevronDown,
-  CircleHelp,
   Clock3,
-  Database,
   FileBarChart,
+  FileText,
   FolderOpen,
-  Gauge,
-  Image,
+  Grid2x2,
+  Image as ImageIcon,
   Layers3,
-  ListChecks,
+  List,
   LoaderCircle,
+  Maximize2,
+  Mic,
+  Play,
   Plus,
   RefreshCw,
   Search,
-  Settings2,
-  ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -35,15 +37,18 @@ const API_ROOT =
   (window.location.port === '5173' ? 'http://127.0.0.1:8000' : '')
 const API = `${API_ROOT.replace(/\/$/, '')}/api`
 
-type Page =
-  | 'overview'
-  | 'dataset'
-  | 'analysis'
-  | 'results'
-  | 'review'
-  | 'reports'
-  | 'modules'
-  | 'settings'
+type Modality = 'images' | 'text' | 'audio'
+type SmartView =
+  | 'flagged'
+  | 'pending'
+  | 'confirmed'
+  | 'rejected'
+  | 'control'
+  | 'integrity'
+  | 'all'
+type ViewMode = 'grid' | 'table'
+type InspectorTab = 'item' | 'summary'
+type SortKey = 'risk' | 'name' | 'class' | 'status'
 
 type Project = {
   id: string
@@ -89,7 +94,10 @@ declare global {
     pywebview?: {
       api?: {
         pick_folder?: () => Promise<string | null>
-        save_export?: (projectId: string, kind: string) => Promise<{ saved: boolean; path?: string; error?: string }>
+        save_export?: (
+          projectId: string,
+          kind: string
+        ) => Promise<{ saved: boolean; path?: string; error?: string }>
       }
     }
   }
@@ -102,16 +110,19 @@ const DETECTOR_LABELS: Record<string, string> = {
   spectral: 'Спектральный анализ',
 }
 
-const nav: { id: Page; label: string; icon: any }[] = [
-  { id: 'overview', label: 'Обзор', icon: Gauge },
-  { id: 'dataset', label: 'Датасет', icon: Database },
-  { id: 'analysis', label: 'Анализ', icon: SlidersHorizontal },
-  { id: 'results', label: 'Результаты', icon: Image },
-  { id: 'review', label: 'Проверка', icon: ListChecks },
-  { id: 'reports', label: 'Отчёты', icon: FileBarChart },
-  { id: 'modules', label: 'Модули', icon: Layers3 },
-  { id: 'settings', label: 'Настройки', icon: Settings2 },
-]
+const STATUS_LABELS: Record<string, string> = {
+  valid: 'Чистый',
+  duplicate: 'Дубликат',
+  corrupt: 'Повреждён',
+  pending: 'Ждёт решения',
+  confirmed: 'Проблема',
+  rejected: 'В порядке',
+  deferred: 'Отложено',
+  completed: 'Завершён',
+  running: 'Выполняется',
+  cancelled: 'Отменён',
+  failed: 'Ошибка',
+}
 
 async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(API + path, {
@@ -135,43 +146,50 @@ const fmtSize = (bytes: number | null | undefined) => {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`
   return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`
 }
-const detectorName = (id: string) => DETECTOR_LABELS[id] || id
-const formatDetectors = (raw: string | null | undefined) =>
-  raw
-    ? raw
-        .split(',')
-        .filter(Boolean)
-        .map(detectorName)
-        .join(', ')
-    : 'Проверка файла'
+const detName = (id: string) => DETECTOR_LABELS[id] || id
+const riskTier = (r: number | null | undefined) =>
+  r == null ? 'none' : r >= 0.75 ? 'high' : r >= 0.45 ? 'mid' : 'low'
 
 export default function App() {
+  const [modality, setModality] = useState<Modality>('images')
   const [projects, setProjects] = useState<Project[]>([])
   const [project, setProject] = useState<Project | null>(null)
-  const [page, setPage] = useState<Page>('overview')
   const [summary, setSummary] = useState<any>(null)
   const [items, setItems] = useState<Item[]>([])
   const [controlItems, setControlItems] = useState<Item[]>([])
-  const [controlMeta, setControlMeta] = useState<{ total_unflagged: number; seed: number }>({
-    total_unflagged: 0,
-    seed: 42,
-  })
-  const [reviewMode, setReviewMode] = useState<'candidates' | 'control'>('candidates')
+  const [controlMeta, setControlMeta] = useState({ total_unflagged: 0, seed: 42 })
   const [runs, setRuns] = useState<any[]>([])
   const [modules, setModules] = useState<any[]>([])
   const [health, setHealth] = useState<any>(null)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  const [modal, setModal] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [datasetPath, setDatasetPath] = useState('')
+
+  // Workspace view & filter state
+  const [smartView, setSmartView] = useState<SmartView>('flagged')
+  const [viewMode, setViewMode] = useState<ViewMode>('grid')
+  const [inspTab, setInspTab] = useState<InspectorTab>('item')
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState('all')
   const [classFilter, setClassFilter] = useState('all')
   const [detectorFilter, setDetectorFilter] = useState('all')
-  const [riskFilter, setRiskFilter] = useState('all')
-  const [resultsPage, setResultsPage] = useState(0)
+  const [riskFilter, setRiskFilter] = useState<'all' | 'high' | 'mid'>('all')
+  const [sortBy, setSortBy] = useState<SortKey>('risk')
+  const [pageIdx, setPageIdx] = useState(0)
+
+  // Selected item stays right on the same screen (NO forced tab jump!)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [rejecting, setRejecting] = useState(false)
+  const [rejectWhy, setRejectWhy] = useState('')
+  const [rejectComment, setRejectComment] = useState('')
+
+  // Overlays & popovers
+  const [newModal, setNewModal] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newPath, setNewPath] = useState('')
+  const [paramsModal, setParamsModal] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [lightboxItem, setLightboxItem] = useState<Item | null>(null)
+  const [focusMode, setFocusMode] = useState(false)
+
+  // Analysis parameters & live job state
+  const [datasetPath, setDatasetPath] = useState('')
   const [detectors, setDetectors] = useState<string[]>([
     'label_quality',
     'visual_anomaly',
@@ -179,17 +197,15 @@ export default function App() {
   ])
   const [contamination, setContamination] = useState(5)
   const [cvFolds, setCvFolds] = useState(5)
-  const [currentReview, setCurrentReview] = useState(0)
-  const [selectedReviewId, setSelectedReviewId] = useState<number | null>(null)
-  const [zoomItem, setZoomItem] = useState<Item | null>(null)
+  const [scanning, setScanning] = useState(false)
   const [job, setJob] = useState<any>(null)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
   const [hasDesktopBridge, setHasDesktopBridge] = useState(false)
 
   useEffect(() => {
     const checkBridge = () => {
-      if (window.pywebview?.api?.pick_folder) {
-        setHasDesktopBridge(true)
-      }
+      if (window.pywebview?.api?.pick_folder) setHasDesktopBridge(true)
     }
     checkBridge()
     window.addEventListener('pywebviewready', checkBridge)
@@ -205,7 +221,7 @@ export default function App() {
   const loadControlSample = useCallback(async (pid: string, seed = 42) => {
     try {
       const res = await api<{ total_unflagged: number; seed: number; items: Item[] }>(
-        `/projects/${pid}/control-sample?size=12&seed=${seed}`
+        `/projects/${pid}/control-sample?size=16&seed=${seed}`
       )
       setControlItems(res.items || [])
       setControlMeta({ total_unflagged: res.total_unflagged || 0, seed: res.seed || seed })
@@ -234,14 +250,17 @@ export default function App() {
   useEffect(() => {
     api('/health')
       .then(setHealth)
-      .catch((e) => setError(`Локальная служба недоступна: ${e.message}.`))
+      .catch((e) => setError(`Локальная служба недоступна: ${e.message}`))
     loadProjects().catch((e) => setError(e.message))
   }, [loadProjects])
 
   useEffect(() => {
-    if (project) loadProject(project).catch((e) => setError(e.message))
+    if (project) {
+      loadProject(project).catch((e) => setError(e.message))
+    }
   }, [project?.id])
 
+  // Background analysis polling
   useEffect(() => {
     if (job?.id && ['queued', 'running', 'cancelling'].includes(job.status)) {
       const timer = setInterval(
@@ -253,18 +272,19 @@ export default function App() {
                 clearInterval(timer)
                 loadProjects().then(() => project && loadProject(project))
                 if (j.status === 'completed') {
+                  setSmartView('flagged')
                   setMessage(
-                    `Анализ завершён · обработано ${fmt(j.processed_count)}, сигналов ${fmt(j.findings_count)}`
+                    `Проверка завершена · обработано ${fmt(j.processed_count)}, сигналов ${fmt(j.findings_count)}`
                   )
                 } else if (j.status === 'cancelled') {
-                  setMessage('Анализ безопасно отменён.')
+                  setMessage('Проверка остановлена.')
                 } else {
-                  setError(`Анализ завершился с ошибкой: ${j.error}`)
+                  setError(`Ошибка анализа: ${j.error}`)
                 }
               }
             })
             .catch(() => {}),
-        700
+        650
       )
       return () => clearInterval(timer)
     }
@@ -275,130 +295,238 @@ export default function App() {
       const id = setTimeout(() => {
         setMessage('')
         setError('')
-      }, 5500)
+      }, 5000)
       return () => clearTimeout(id)
     }
   }, [message, error])
 
+  // Reset pagination when filters change
   useEffect(() => {
-    setResultsPage(0)
-  }, [query, filter, classFilter, detectorFilter, riskFilter])
+    setPageIdx(0)
+  }, [smartView, query, classFilter, detectorFilter, riskFilter, sortBy])
 
+  // Reset inline reject state when selection changes
   useEffect(() => {
-    if (!modal && !zoomItem) return
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setZoomItem(null)
-        setModal(false)
+    setRejecting(false)
+    setRejectWhy('')
+    setRejectComment('')
+  }, [selectedId])
+
+  // Counts for left library rail
+  const counts = useMemo(() => {
+    let flagged = 0
+    let pending = 0
+    let confirmed = 0
+    let rejected = 0
+    let integrity = 0
+    let high = 0
+    let mid = 0
+    let low = 0
+    const dets: Record<string, number> = {}
+    for (const i of items) {
+      if (i.risk != null || i.validation_status !== 'valid') flagged++
+      if (i.review_status === 'pending') pending++
+      if (i.review_status === 'confirmed') confirmed++
+      if (i.review_status === 'rejected') rejected++
+      if (i.validation_status === 'corrupt' || i.validation_status === 'duplicate') integrity++
+      if (i.risk != null) {
+        if (i.risk >= 0.75) high++
+        else if (i.risk >= 0.45) mid++
+        else low++
+      }
+      if (i.detectors) {
+        for (const d of i.detectors.split(',').filter(Boolean)) {
+          dets[d] = (dets[d] || 0) + 1
+        }
       }
     }
-    window.addEventListener('keydown', onEsc)
-    return () => window.removeEventListener('keydown', onEsc)
-  }, [modal, zoomItem])
+    return { flagged, pending, confirmed, rejected, integrity, high, mid, low, dets }
+  }, [items])
 
-  const shown = useMemo(
-    () =>
-      items.filter((i) => {
-        const hay = `${i.file_path} ${i.class_name} ${i.predicted_label || ''} ${formatDetectors(i.detectors)} ${i.reasons || ''}`.toLowerCase()
-        if (!hay.includes(query.toLowerCase())) return false
-        if (classFilter !== 'all' && i.class_name !== classFilter) return false
-        if (detectorFilter !== 'all' && !i.detectors?.split(',').includes(detectorFilter)) return false
-        if (riskFilter === 'high' && (i.risk == null || i.risk < 0.75)) return false
-        if (riskFilter === 'medium' && (i.risk == null || i.risk < 0.45 || i.risk >= 0.75)) return false
-        if (riskFilter === 'low' && (i.risk == null || i.risk >= 0.45)) return false
-        if (filter === 'all') return i.risk != null || i.validation_status !== 'valid'
-        if (filter === 'pending') return i.review_status === 'pending'
-        if (filter === 'confirmed') return i.review_status === 'confirmed'
-        if (filter === 'rejected') return i.review_status === 'rejected'
-        if (filter === 'corrupt') return i.validation_status === 'corrupt'
-        return true
-      }),
-    [items, query, filter, classFilter, detectorFilter, riskFilter]
+  const filteredItems = useMemo(() => {
+    const base = smartView === 'control' ? controlItems : items
+    const q = query.trim().toLowerCase()
+    const list = base.filter((i) => {
+      if (smartView === 'flagged' && i.risk == null && i.validation_status === 'valid') return false
+      if (smartView === 'pending' && i.review_status !== 'pending') return false
+      if (smartView === 'confirmed' && i.review_status !== 'confirmed') return false
+      if (smartView === 'rejected' && i.review_status !== 'rejected') return false
+      if (
+        smartView === 'integrity' &&
+        i.validation_status !== 'corrupt' &&
+        i.validation_status !== 'duplicate'
+      )
+        return false
+      if (classFilter !== 'all' && i.class_name !== classFilter) return false
+      if (detectorFilter !== 'all' && !i.detectors?.split(',').includes(detectorFilter)) return false
+      if (riskFilter === 'high' && (i.risk == null || i.risk < 0.75)) return false
+      if (riskFilter === 'mid' && (i.risk == null || i.risk < 0.45 || i.risk >= 0.75)) return false
+      if (q) {
+        const hay =
+          `${i.file_name} ${i.file_path} ${i.class_name} ${i.predicted_label || ''} ${i.reasons || ''}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+
+    const sorted = [...list]
+    sorted.sort((a, b) => {
+      if (sortBy === 'risk') {
+        const dr = (b.risk ?? -1) - (a.risk ?? -1)
+        return dr !== 0 ? dr : a.file_name.localeCompare(b.file_name, 'ru')
+      }
+      if (sortBy === 'name') return a.file_name.localeCompare(b.file_name, 'ru')
+      if (sortBy === 'class') return a.class_name.localeCompare(b.class_name, 'ru')
+      const sa = a.review_status || a.validation_status || ''
+      const sb = b.review_status || b.validation_status || ''
+      return sa.localeCompare(sb, 'ru')
+    })
+    return sorted
+  }, [items, controlItems, smartView, query, classFilter, detectorFilter, riskFilter, sortBy])
+
+  // Auto-select first visible item when selection is missing from current list
+  const selectedIndex = useMemo(() => {
+    if (!filteredItems.length) return -1
+    if (selectedId != null) {
+      const idx = filteredItems.findIndex((i) => i.id === selectedId)
+      if (idx >= 0) return idx
+    }
+    return 0
+  }, [filteredItems, selectedId])
+
+  const activeItem: Item | null = selectedIndex >= 0 ? filteredItems[selectedIndex] : null
+
+  const stepSelection = useCallback(
+    (delta: number) => {
+      if (!filteredItems.length) return
+      const nextIdx = (Math.max(0, selectedIndex) + delta + filteredItems.length) % filteredItems.length
+      setSelectedId(filteredItems[nextIdx].id)
+      setInspTab('item')
+    },
+    [filteredItems, selectedIndex]
   )
 
-  const go = (p: Page) => {
-    setPage(p)
-    setSelectedReviewId(null)
-    setCurrentReview(0)
-  }
+  const submitReview = useCallback(
+    async (item: Item, status: string, reason?: string, comment?: string) => {
+      if (!project) return
+      try {
+        // Remember next item in current list so review flow feels effortless
+        const curIdx = filteredItems.findIndex((x) => x.id === item.id)
+        const nextCandidate =
+          curIdx >= 0 && filteredItems.length > 1
+            ? filteredItems[(curIdx + 1) % filteredItems.length].id
+            : null
 
-  const openInReview = (item: Item) => {
-    setReviewMode('candidates')
-    setSelectedReviewId(item.id)
-    setPage('review')
-  }
+        await api(`/images/${item.id}/review`, {
+          method: 'POST',
+          body: JSON.stringify({ status, reason: reason || null, comment: comment || null }),
+        })
+        await loadProject(project)
+        if (nextCandidate != null) setSelectedId(nextCandidate)
+        setRejecting(false)
+        setMessage(
+          status === 'confirmed'
+            ? 'Помечено как проблема'
+            : status === 'rejected'
+              ? 'Сигнал отклонён'
+              : 'Отложено на позже'
+        )
+      } catch (e: any) {
+        setError(e.message)
+      }
+    },
+    [project, filteredItems, loadProject]
+  )
 
-  async function pickFolder() {
-    const picker = window.pywebview?.api?.pick_folder
-    if (!picker) return
-    try {
-      const chosen = await picker()
-      if (chosen) setDatasetPath(chosen)
-    } catch (e: any) {
-      setError(`Не удалось открыть диалог выбора папки: ${e.message}`)
+  // Keyboard shortcuts across Workspace & Focus Mode
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxItem) {
+          setLightboxItem(null)
+          return
+        }
+        if (focusMode) {
+          setFocusMode(false)
+          return
+        }
+        if (newModal) setNewModal(false)
+        if (paramsModal) setParamsModal(false)
+        if (exportOpen) setExportOpen(false)
+        return
+      }
+      if (modality !== 'images' || newModal || paramsModal) return
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (!activeItem) return
+
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault()
+        stepSelection(1)
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        stepSelection(-1)
+      } else if (e.key === ' ' && !rejecting) {
+        e.preventDefault()
+        if (activeItem.validation_status !== 'corrupt') {
+          setLightboxItem((cur) => (cur ? null : activeItem))
+        }
+      } else if (e.key === '1' && !rejecting) {
+        e.preventDefault()
+        submitReview(activeItem, 'confirmed')
+      } else if (e.key === '2' && !rejecting) {
+        e.preventDefault()
+        setInspTab('item')
+        setRejecting(true)
+      } else if (e.key === '3' && !rejecting) {
+        e.preventDefault()
+        submitReview(activeItem, 'deferred')
+      }
     }
-  }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [
+    modality,
+    activeItem,
+    rejecting,
+    lightboxItem,
+    focusMode,
+    newModal,
+    paramsModal,
+    exportOpen,
+    stepSelection,
+    submitReview,
+  ])
 
-  async function createProject() {
-    if (!newName.trim()) return
-    try {
-      const p = await api<Project>('/projects', {
-        method: 'POST',
-        body: JSON.stringify({ name: newName.trim(), dataset_path: datasetPath.trim() || null }),
-      })
-      setProjects((x) => [p, ...x])
-      setProject(p)
-      setModal(false)
-      setNewName('')
-      setMessage('Проект создан')
-    } catch (e: any) {
-      setError(e.message)
-    }
-  }
+  const isRunning = scanning || (job && ['queued', 'running', 'cancelling'].includes(job.status))
 
-  async function savePath() {
+  // Unified 1-CLICK Scan + Analyze workflow (UX02)!
+  async function runOneClickCheck(explicitPath?: string) {
     if (!project) return
-    try {
-      const p = await api<Project>(`/projects/${project.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ name: project.name, dataset_path: datasetPath.trim() || null }),
-      })
-      await loadProjects()
-      setProject(p)
-      setMessage('Путь сохранён')
-    } catch (e: any) {
-      setError(e.message)
+    const pathToUse = (explicitPath ?? datasetPath).trim()
+    if (!pathToUse) {
+      setError('Укажите путь к папке датасета')
+      return
     }
-  }
-
-  async function scan() {
-    if (!project) return
-    setBusy(true)
+    setScanning(true)
     setError('')
     try {
-      if (datasetPath.trim() && datasetPath.trim() !== (project.dataset_path || '')) {
+      if (pathToUse !== (project.dataset_path || '')) {
         await api<Project>(`/projects/${project.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ name: project.name, dataset_path: datasetPath.trim() }),
+          body: JSON.stringify({ name: project.name, dataset_path: pathToUse }),
         })
+        setDatasetPath(pathToUse)
       }
-      const r = await api<any>(`/projects/${project.id}/scan`, { method: 'POST' })
+      const scanRes = await api<any>(`/projects/${project.id}/scan`, { method: 'POST' })
       await loadProjects()
-      await loadProject({ ...project, dataset_path: datasetPath.trim() || project.dataset_path })
-      setMessage(
-        `Проверка завершена · ${fmt(r.total)} изображений, классов: ${fmt(r.classes)}, повреждённых: ${fmt(r.corrupt)}, дубликатов: ${fmt(r.duplicates)}`
-      )
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function analyze() {
-    if (!project) return
-    setBusy(true)
-    try {
+      await loadProject({ ...project, dataset_path: pathToUse })
+      if ((scanRes.valid || 0) < 2) {
+        setMessage(
+          `Сканирование завершено (${fmt(scanRes.total)} файлов), но для ML-анализа нужно минимум 2 валидных изображения.`
+        )
+        return
+      }
       const j = await api<any>(`/projects/${project.id}/analyze`, {
         method: 'POST',
         body: JSON.stringify({
@@ -408,15 +536,29 @@ export default function App() {
         }),
       })
       setJob(j)
-      setMessage('Анализ запущен в фоновом режиме')
     } catch (e: any) {
       setError(e.message)
     } finally {
-      setBusy(false)
+      setScanning(false)
     }
   }
 
-  async function cancelAnalysis() {
+  async function pickFolderAndCheck(autoRun: boolean) {
+    const picker = window.pywebview?.api?.pick_folder
+    if (!picker) return
+    try {
+      const chosen = await picker()
+      if (!chosen) return
+      setDatasetPath(chosen)
+      if (autoRun && project) {
+        await runOneClickCheck(chosen)
+      }
+    } catch (e: any) {
+      setError(`Не удалось выбрать папку: ${e.message}`)
+    }
+  }
+
+  async function cancelRun() {
     if (!job?.id) return
     try {
       await api(`/runs/${job.id}/cancel`, { method: 'POST' })
@@ -426,15 +568,25 @@ export default function App() {
     }
   }
 
-  async function review(item: Item, status: string, reason?: string, comment?: string) {
+  async function createProject() {
+    if (!newName.trim()) return
     try {
-      await api(`/images/${item.id}/review`, {
+      const p = await api<Project>('/projects', {
         method: 'POST',
-        body: JSON.stringify({ status, reason: reason || null, comment: comment || null }),
+        body: JSON.stringify({ name: newName.trim(), dataset_path: newPath.trim() || null }),
       })
-      setSelectedReviewId(null)
-      await loadProject(project!)
-      setMessage('Решение сохранено')
+      setProjects((x) => [p, ...x])
+      setProject(p)
+      setDatasetPath(p.dataset_path || '')
+      setNewModal(false)
+      setNewName('')
+      setNewPath('')
+      setMessage('Проект создан')
+      if (p.dataset_path) {
+        setTimeout(() => {
+          setProject(p)
+        }, 50)
+      }
     } catch (e: any) {
       setError(e.message)
     }
@@ -444,14 +596,16 @@ export default function App() {
     if (!project) return
     if (
       !confirm(
-        `Удалить проект «${project.name}» и сохранённые результаты? Исходный датасет не затрагивается.`
+        `Удалить проект «${project.name}»? Результаты анализа удалятся, исходные файлы на диске не затрагиваются.`
       )
     )
       return
     try {
       await api(`/projects/${project.id}`, { method: 'DELETE' })
+      setParamsModal(false)
       setProject(null)
       setSummary(null)
+      setItems([])
       await loadProjects()
       setMessage('Проект удалён')
     } catch (e: any) {
@@ -459,17 +613,15 @@ export default function App() {
     }
   }
 
-  const download = async (kind: string) => {
+  async function download(kind: string) {
     if (!project) return
+    setExportOpen(false)
     const desktopSave = window.pywebview?.api?.save_export
     if (desktopSave) {
       try {
         const res = await desktopSave(project.id, kind)
-        if (res?.saved && res.path) {
-          setMessage(`Файл сохранён: ${res.path}`)
-        } else if (res?.error) {
-          setError(res.error)
-        }
+        if (res?.saved && res.path) setMessage(`Сохранено: ${res.path}`)
+        else if (res?.error) setError(res.error)
       } catch (e: any) {
         setError(e.message)
       }
@@ -478,293 +630,1217 @@ export default function App() {
     window.open(`${API}/projects/${project.id}/${kind}`, '_blank')
   }
 
-  const reviewQueue = useMemo(() => {
-    if (reviewMode === 'control') return controlItems
-    const pend = shown.filter((i) => i.review_status === 'pending')
-    if (selectedReviewId != null) {
-      const explicit = items.find((i) => i.id === selectedReviewId)
-      if (explicit && !pend.some((p) => p.id === explicit.id)) {
-        return [explicit, ...pend]
-      }
-    }
-    return pend
-  }, [reviewMode, controlItems, shown, items, selectedReviewId])
+  const toggleDetector = (id: string) =>
+    setDetectors((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id]))
 
-  const activeReview = useMemo(() => {
-    if (selectedReviewId != null) {
-      const exact = reviewQueue.find((i) => i.id === selectedReviewId)
-      if (exact) return exact
-    }
-    return reviewQueue[currentReview] || reviewQueue[0]
-  }, [reviewQueue, currentReview, selectedReviewId])
+  const classesList = useMemo(() => {
+    const entries = Object.entries(summary?.class_counts || {}) as [string, number][]
+    entries.sort((a, b) => Number(b[1]) - Number(a[1]))
+    const maxVal = entries.length ? Math.max(...entries.map((e) => Number(e[1]))) : 1
+    return entries.map(([name, count]) => ({ name, count: Number(count), pct: (Number(count) / maxVal) * 100 }))
+  }, [summary])
 
-  return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">
-            <img className="brand-image" src="/setlens-mark.svg" alt="" aria-hidden="true" />
-          </div>
-          <div>
-            <strong>SetLens</strong>
-            <small>DATASET INSPECTION</small>
-          </div>
-        </div>
-        <div className="side-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
-        <div className="project-switch">
-          <FolderOpen size={16} />
-          <select
-            value={project?.id || ''}
-            onChange={(e) => setProject(projects.find((p) => p.id === e.target.value) || null)}
+  const pageSize = 60
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize))
+  const safePage = Math.min(pageIdx, totalPages - 1)
+  const visibleItems = filteredItems.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
+  const hasDataset = (summary?.images?.total || 0) > 0
+  const activeFilters: { key: string; label: string; clear: () => void }[] = []
+  if (query.trim()) activeFilters.push({ key: 'q', label: `Поиск: «${query.trim()}»`, clear: () => setQuery('') })
+  if (classFilter !== 'all')
+    activeFilters.push({ key: 'c', label: `Класс: ${classFilter}`, clear: () => setClassFilter('all') })
+  if (detectorFilter !== 'all')
+    activeFilters.push({
+      key: 'd',
+      label: `Метод: ${detName(detectorFilter)}`,
+      clear: () => setDetectorFilter('all'),
+    })
+  if (riskFilter !== 'all')
+    activeFilters.push({
+      key: 'r',
+      label: riskFilter === 'high' ? 'Риск ≥ 75%' : 'Риск 45–74%',
+      clear: () => setRiskFilter('all'),
+    })
+
+  const clearFilters = () => {
+    setQuery('')
+    setClassFilter('all')
+    setDetectorFilter('all')
+    setRiskFilter('all')
+  }
+
+  const renderInspectorDetails = (item: Item, inFocus = false) => {
+    const tier = riskTier(item.risk)
+    const pct = item.risk != null ? Math.round(item.risk * 100) : null
+    return (
+      <>
+        {!inFocus && (
+          <div
+            className="insp-preview"
+            onClick={() => item.validation_status !== 'corrupt' && setLightboxItem(item)}
+            title="Нажмите или Space для увеличения"
           >
-            <option value="" disabled>
-              Выберите проект
-            </option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={14} />
-        </div>
-        <button className="new-project" onClick={() => setModal(true)}>
-          <Plus size={16} />
-          Новый проект
-        </button>
-        <div className="side-label nav-label">АНАЛИЗ ДАННЫХ</div>
-        <nav>
-          {nav.map((n) => {
-            const Icon = n.icon
-            return (
-              <button
-                key={n.id}
-                className={`nav-item ${page === n.id ? 'selected' : ''}`}
-                onClick={() => go(n.id)}
-              >
-                <Icon size={17} />
-                <span>{n.label}</span>
-                {n.id === 'review' && project && (summary?.reviews?.pending || 0) > 0 && (
-                  <b className="nav-count">{fmt(summary.reviews.pending)}</b>
-                )}
-              </button>
-            )
-          })}
-        </nav>
-        <div className="side-bottom">
-          <div className={`connection ${health ? 'online' : 'offline'}`}>
-            <i />
-            {health
-              ? health.onnx_ready
-                ? 'ResNet18 ONNX готов'
-                : 'Локальная служба готова'
-              : 'Служба не подключена'}
-          </div>
-          <small>SetLens · версия {health?.version || '0.2.0'}</small>
-        </div>
-      </aside>
-
-      <main className="main">
-        <header className="topbar">
-          <div className="crumb">
-            <span>SetLens</span>
-            <span className="slash">/</span>
-            <strong>{nav.find((n) => n.id === page)?.label}</strong>
-          </div>
-          <div className="top-actions">
-            {job && ['queued', 'running', 'cancelling'].includes(job.status) && (
-              <button
-                className="live-job-pill"
-                onClick={() => go('analysis')}
-                title="Открыть ход анализа"
-              >
-                <LoaderCircle className="spin" size={13} />
-                <span>
-                  Анализ · {job.progress || 0}%{job.stage ? ` · ${job.stage}` : ''}
+            {item.validation_status === 'corrupt' ? (
+              <div className="tile-corrupt">
+                <AlertTriangle size={28} />
+                <span>Не удалось декодировать файл</span>
+              </div>
+            ) : (
+              <>
+                <img
+                  key={item.id}
+                  src={`${API}/images/${item.id}/preview`}
+                  alt={item.file_name}
+                />
+                <span className="insp-zoom-pill">
+                  <ZoomIn size={12} /> Space
                 </span>
-              </button>
+              </>
             )}
-            <span className="local-badge">
-              <ShieldAlert size={14} />
-              Данные остаются локально
-            </span>
-            <button
-              className="icon-button"
-              title="Обновить"
-              onClick={() => project && loadProject(project)}
-            >
-              <RefreshCw size={16} />
-            </button>
-          </div>
-        </header>
-
-        {(message || error) && (
-          <div className={`toast ${error ? 'toast-error' : ''}`}>
-            <span>{error || message}</span>
-            <button
-              onClick={() => {
-                setError('')
-                setMessage('')
-              }}
-            >
-              <X size={15} />
-            </button>
           </div>
         )}
 
-        {!project ? (
-          <Empty onCreate={() => setModal(true)} />
-        ) : (
-          <div className="content">
-            <div className="page-heading">
-              <div>
-                <div className="eyebrow">ПРОЕКТ / {project.name.toUpperCase()}</div>
-                <h1>{nav.find((n) => n.id === page)?.label}</h1>
-                <p>{pageDescription(page)}</p>
+        <div className="insp-head">
+          <div style={{ minWidth: 0 }}>
+            <h3>{item.file_name}</h3>
+            <div className="insp-path" title={item.file_path}>
+              {item.file_path}
+            </div>
+            <div className="insp-specs">
+              <span>{item.width || '?'}×{item.height || '?'} px</span>
+              <span>·</span>
+              <span>{fmtSize(item.size)}</span>
+            </div>
+          </div>
+          <div className="insp-step">
+            <button className="btn-icon btn-sm" onClick={() => stepSelection(-1)} title="Предыдущее (←)">
+              <ArrowLeft size={13} />
+            </button>
+            <span>
+              {selectedIndex + 1}/{filteredItems.length}
+            </span>
+            <button className="btn-icon btn-sm" onClick={() => stepSelection(1)} title="Следующее (→)">
+              <ArrowRight size={13} />
+            </button>
+          </div>
+        </div>
+
+        <div className="diff-box">
+          <div className="diff-col">
+            <span>Метка в датасете</span>
+            <b>
+              {item.class_name}
+              {item.given_prob != null ? ` (${Math.round(item.given_prob * 100)}%)` : ''}
+            </b>
+          </div>
+          <ArrowRight size={14} style={{ color: 'var(--ink-3)' }} />
+          <div
+            className={`diff-col ${
+              item.predicted_label && item.predicted_label !== item.class_name ? 'pred' : ''
+            }`}
+          >
+            <span>Прогноз модели (OOF)</span>
+            <b>
+              {item.predicted_label
+                ? `${item.predicted_label} (${Math.round((item.predicted_prob || 0) * 100)}%)`
+                : 'Совпадает / нет'}
+            </b>
+          </div>
+        </div>
+
+        <div className="risk-row">
+          <span>
+            Риск:{' '}
+            {pct != null ? (
+              <span className={`risk-meter ${tier}`}>
+                <span className="risk-meter-track">
+                  <i style={{ width: `${pct}%` }} />
+                </span>
+                {pct}%
+              </span>
+            ) : (
+              <span style={{ color: 'var(--ink-3)' }}>нет</span>
+            )}
+          </span>
+          <span className={`status-pill ${item.review_status || item.validation_status}`}>
+            {STATUS_LABELS[item.review_status || item.validation_status] ||
+              item.review_status ||
+              item.validation_status}
+          </span>
+        </div>
+
+        <div className="signal-list">
+          {item.detections_detail && item.detections_detail.length > 0 ? (
+            item.detections_detail.map((d, idx) => (
+              <div className="signal-card" key={`${d.detector_name}-${idx}`}>
+                <div className="signal-card-head">
+                  <span>{detName(d.detector_name)}</span>
+                  <span>{Math.round((d.score || 0) * 100)}%</span>
+                </div>
+                <div>{d.reason}</div>
               </div>
-              <div className="heading-actions">
-                <button className="button secondary" onClick={() => loadProject(project)}>
-                  <RefreshCw size={15} />
-                  Обновить
-                </button>
-                {page === 'dataset' && (
-                  <button className="button primary" onClick={scan} disabled={busy}>
-                    <Activity size={15} />
-                    {busy ? 'Проверка…' : 'Проверить датасет'}
+            ))
+          ) : (
+            <div className="signal-card neutral">
+              {item.validation_status === 'corrupt'
+                ? 'Файл повреждён или имеет некорректный заголовок — изолирован при сканировании.'
+                : smartView === 'control'
+                  ? 'Контрольный пример: детекторы не нашли нарушений. Проверьте визуально на скрытые пропуски.'
+                  : 'Нарушений по выбранным детекторам не зафиксировано.'}
+            </div>
+          )}
+        </div>
+
+        {!rejecting ? (
+          <div className="verdict-box">
+            <div className="verdict-row">
+              <button
+                className="verdict-btn yes"
+                onClick={() => submitReview(item, 'confirmed')}
+              >
+                <Check size={14} /> Проблема <kbd>1</kbd>
+              </button>
+              <button className="verdict-btn no" onClick={() => setRejecting(true)}>
+                <X size={14} /> В порядке <kbd>2</kbd>
+              </button>
+            </div>
+            <button
+              className="verdict-btn defer"
+              onClick={() => submitReview(item, 'deferred')}
+            >
+              <Clock3 size={13} /> Отложить на позже <kbd>3</kbd>
+            </button>
+          </div>
+        ) : (
+          <div className="reject-inline">
+            <b style={{ fontSize: 12 }}>Почему сигнал ложный?</b>
+            <select autoFocus value={rejectWhy} onChange={(e) => setRejectWhy(e.target.value)}>
+              <option value="">Выберите причину…</option>
+              <option value="Метка соответствует изображению">Метка соответствует изображению</option>
+              <option value="Редкий, но допустимый пример">Редкий, но допустимый пример</option>
+              <option value="Изображение корректное">Изображение корректное</option>
+              <option value="Другая причина">Другая причина</option>
+            </select>
+            {rejectWhy === 'Другая причина' && (
+              <textarea
+                rows={2}
+                value={rejectComment}
+                onChange={(e) => setRejectComment(e.target.value)}
+                placeholder="Короткий комментарий…"
+              />
+            )}
+            <div className="reject-inline-actions">
+              <button className="btn btn-ghost btn-sm" onClick={() => setRejecting(false)}>
+                Отмена
+              </button>
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={!rejectWhy || (rejectWhy === 'Другая причина' && !rejectComment.trim())}
+                onClick={() => submitReview(item, 'rejected', rejectWhy, rejectComment)}
+              >
+                Сохранить
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <div className="studio" onClick={() => exportOpen && setExportOpen(false)}>
+      {/* ==================== TOP STUDIO BAR ==================== */}
+      <header className="top-bar">
+        <div className="bar-left">
+          <div className="logo-lockup">
+            <div className="logo-icon">
+              <img src="/setlens-mark.svg" alt="" aria-hidden="true" />
+            </div>
+            <strong>SetLens</strong>
+          </div>
+
+          {/* Modality switcher (M01) */}
+          <div className="modality-tabs" role="tablist" aria-label="Тип данных">
+            <button
+              className={`mod-tab ${modality === 'images' ? 'active' : ''}`}
+              onClick={() => setModality('images')}
+            >
+              <ImageIcon size={14} /> Изображения
+            </button>
+            <button
+              className={`mod-tab ${modality === 'text' ? 'active' : ''}`}
+              onClick={() => setModality('text')}
+            >
+              <FileText size={14} /> Текст <span className="soon-tag">скоро</span>
+            </button>
+            <button
+              className={`mod-tab ${modality === 'audio' ? 'active' : ''}`}
+              onClick={() => setModality('audio')}
+            >
+              <Mic size={14} /> Аудио <span className="soon-tag">скоро</span>
+            </button>
+          </div>
+        </div>
+
+        {modality === 'images' && (
+          <div className="bar-center">
+            <div className="proj-picker">
+              <FolderOpen size={14} />
+              <select
+                aria-label="Активный проект"
+                value={project?.id || ''}
+                onChange={(e) => setProject(projects.find((p) => p.id === e.target.value) || null)}
+              >
+                {!projects.length && <option value="">Нет проектов</option>}
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={13} />
+            </div>
+
+            <button
+              className="btn-icon"
+              title="Новый проект"
+              onClick={() => {
+                setNewName('')
+                setNewPath('')
+                setNewModal(true)
+              }}
+            >
+              <Plus size={15} />
+            </button>
+
+            {isRunning ? (
+              <div className="run-pill">
+                <LoaderCircle className="spin" size={14} />
+                <span>
+                  {scanning ? 'Сканирование папки…' : job?.stage || 'Анализ…'}{' '}
+                  {!scanning && job?.progress != null ? `${job.progress}%` : ''}
+                </span>
+                {!scanning && (
+                  <span className="run-mini-bar">
+                    <i style={{ width: `${job?.progress || 10}%` }} />
+                  </span>
+                )}
+                {!scanning && (
+                  <button className="btn btn-danger btn-sm" onClick={cancelRun}>
+                    <Square size={11} /> Стоп
                   </button>
                 )}
               </div>
-            </div>
-
-            <div key={page} className="page-view">
-              {page === 'overview' && (
-                <Overview
-                  summary={summary}
-                  items={items}
-                  runs={runs}
-                  onGo={go}
-                  onAnalyze={() => go('analysis')}
-                />
-              )}
-              {page === 'dataset' && (
-                <DatasetPage
-                  project={project}
-                  datasetPath={datasetPath}
-                  setDatasetPath={setDatasetPath}
-                  onPickFolder={hasDesktopBridge ? pickFolder : null}
-                  onSave={savePath}
-                  summary={summary}
-                  items={items}
-                  onScan={scan}
-                  busy={busy}
-                />
-              )}
-              {page === 'analysis' && (
-                <AnalysisPage
-                  detectors={detectors}
-                  setDetectors={setDetectors}
-                  contamination={contamination}
-                  setContamination={setContamination}
-                  cvFolds={cvFolds}
-                  setCvFolds={setCvFolds}
-                  modules={modules}
-                  job={job}
-                  onStart={analyze}
-                  onCancel={cancelAnalysis}
-                  busy={busy}
-                  runs={runs}
-                />
-              )}
-              {(page === 'results' || page === 'review') && (
-                <ResultsPage
-                  page={page}
-                  items={shown}
-                  allItems={items}
-                  reviewQueue={reviewQueue}
-                  activeReview={activeReview}
-                  currentReview={currentReview}
-                  setCurrentReview={(idx: number) => {
-                    setSelectedReviewId(null)
-                    setCurrentReview(idx)
-                  }}
-                  reviewMode={reviewMode}
-                  setReviewMode={(m: 'candidates' | 'control') => {
-                    setReviewMode(m)
-                    setSelectedReviewId(null)
-                    setCurrentReview(0)
-                  }}
-                  controlMeta={controlMeta}
-                  onResampleControl={() =>
-                    project && loadControlSample(project.id, controlMeta.seed + 1)
+            ) : (
+              project && (
+                <button
+                  className="btn btn-primary"
+                  onClick={() =>
+                    datasetPath.trim()
+                      ? runOneClickCheck()
+                      : hasDesktopBridge
+                        ? pickFolderAndCheck(true)
+                        : setParamsModal(true)
                   }
-                  resultsPage={resultsPage}
-                  setResultsPage={setResultsPage}
-                  query={query}
-                  setQuery={setQuery}
-                  filter={filter}
-                  setFilter={setFilter}
-                  classFilter={classFilter}
-                  setClassFilter={setClassFilter}
-                  detectorFilter={detectorFilter}
-                  setDetectorFilter={setDetectorFilter}
-                  riskFilter={riskFilter}
-                  setRiskFilter={setRiskFilter}
-                  onOpenReview={openInReview}
-                  onZoom={setZoomItem}
-                  onReview={review}
-                />
-              )}
-              {page === 'reports' && (
-                <ReportsPage summary={summary} runs={runs} onDownload={download} />
-              )}
-              {page === 'modules' && <ModulesPage modules={modules} />}
-              {page === 'settings' && (
-                <SettingsPage
-                  project={project}
-                  setProject={setProject}
-                  datasetPath={datasetPath}
-                  setDatasetPath={setDatasetPath}
-                  onPickFolder={hasDesktopBridge ? pickFolder : null}
-                  onSave={savePath}
-                  onDelete={removeProject}
-                  health={health}
-                />
-              )}
-            </div>
+                  title="Автоматически просканировать папку и запустить ML-проверку"
+                >
+                  <Play size={13} />
+                  {datasetPath.trim() ? 'Проверить датасет' : 'Выбрать папку'}
+                </button>
+              )
+            )}
           </div>
         )}
-      </main>
 
-      {modal && (
-        <div
-          className="modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setModal(false)
-          }}
-        >
-          <div className="modal">
-            <div className="modal-head">
-              <div>
-                <span className="eyebrow">НОВАЯ РАБОЧАЯ ОБЛАСТЬ</span>
-                <h2>Создать проект</h2>
+        <div className="bar-right">
+          {modality === 'images' && project && (
+            <>
+              <button
+                className="btn btn-ghost"
+                onClick={() => setParamsModal(true)}
+                title="Параметры анализа и папка датасета"
+              >
+                <SlidersHorizontal size={14} /> Параметры
+              </button>
+
+              <div className="pop-anchor" onClick={(e) => e.stopPropagation()}>
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => setExportOpen((o) => !o)}
+                  disabled={!hasDataset}
+                >
+                  <ArrowDownToLine size={14} /> Экспорт
+                </button>
+                {exportOpen && (
+                  <div className="pop-menu">
+                    <button className="pop-item" onClick={() => download('export.zip')}>
+                      <Archive size={15} />
+                      <div>
+                        <b>Очищенная копия (ZIP)</b>
+                        <small>
+                          Исключено подтверждённых: {fmt(summary?.reviews?.confirmed || 0)} из{' '}
+                          {fmt(summary?.images?.total || 0)}
+                        </small>
+                      </div>
+                    </button>
+                    <button className="pop-item" onClick={() => download('report.pdf')}>
+                      <FileBarChart size={15} />
+                      <div>
+                        <b>Сводный отчёт (PDF)</b>
+                        <small>Статистика проверок и решений для документации</small>
+                      </div>
+                    </button>
+                    <button className="pop-item" onClick={() => download('report.csv')}>
+                      <FileText size={15} />
+                      <div>
+                        <b>Таблица находок (CSV)</b>
+                        <small>Все файлы, вероятности OOF и статусы</small>
+                      </div>
+                    </button>
+                  </div>
+                )}
               </div>
-              <button className="icon-button" onClick={() => setModal(false)}>
-                <X size={18} />
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* ==================== MAIN BODY ==================== */}
+      {modality === 'text' ? (
+        <main className="stub-screen">
+          <div className="stub-card">
+            <span className="stub-pill">В разработке · Roadmap P2</span>
+            <div className="stub-icon">
+              <FileText size={26} />
+            </div>
+            <h2>Аудит текстовых датасетов (NLP)</h2>
+            <p>
+              Запланированное расширение SetLens для проверки размеченных текстовых выборок на
+              подмену классов, смысловые выбросы и дубликаты перед обучением языковых моделей.
+            </p>
+            <div className="stub-features">
+              <div>
+                <Sparkles size={14} /> Форматы CSV / JSONL / Parquet (колонки text, label)
+              </div>
+              <div>
+                <Layers3 size={14} /> Локальные текстовые ONNX-эмбеддинги (MiniLM / E5) + 5-fold OOF Cleanlab
+              </div>
+              <div>
+                <ShieldCheck size={14} /> Поиск точных и нечётких дубликатов, 100% локально на CPU
+              </div>
+            </div>
+            <button className="btn btn-primary" onClick={() => setModality('images')}>
+              <ArrowLeft size={14} /> Вернуться к аудиту изображений
+            </button>
+          </div>
+        </main>
+      ) : modality === 'audio' ? (
+        <main className="stub-screen">
+          <div className="stub-card">
+            <span className="stub-pill">В разработке · Roadmap P2</span>
+            <div className="stub-icon">
+              <Mic size={26} />
+            </div>
+            <h2>Аудит аудио-датасетов (Audio)</h2>
+            <p>
+              Перспективный модуль SetLens для проверки звуковых выборок и речевых корпусов на
+              повреждённые дорожки, тишину, клиппинг и ошибки разметки классов.
+            </p>
+            <div className="stub-features">
+              <div>
+                <Sparkles size={14} /> Форматы WAV / FLAC / MP3 + метаданные (labels.csv)
+              </div>
+              <div>
+                <Layers3 size={14} /> Спектральные и нейросетевые аудио-эмбеддинги + Cleanlab OOF
+              </div>
+              <div>
+                <ShieldCheck size={14} /> Автоматическое выявление пустых записей, обрывов и дубликатов
+              </div>
+            </div>
+            <button className="btn btn-primary" onClick={() => setModality('images')}>
+              <ArrowLeft size={14} /> Вернуться к аудиту изображений
+            </button>
+          </div>
+        </main>
+      ) : (
+        <div className="workspace">
+          {/* ==================== LEFT LIBRARY RAIL ==================== */}
+          <aside className="rail-left">
+            <div className="rail-scroll">
+              <div className="rail-section">
+                <div className="rail-title">Выборки</div>
+                <button
+                  className={`rail-item ${smartView === 'flagged' ? 'active' : ''}`}
+                  onClick={() => setSmartView('flagged')}
+                >
+                  <AlertTriangle size={14} />
+                  <span>Подозрительные</span>
+                  <b className={`rail-badge ${counts.flagged ? 'warn' : ''}`}>
+                    {fmt(counts.flagged)}
+                  </b>
+                </button>
+                <button
+                  className={`rail-item ${smartView === 'pending' ? 'active' : ''}`}
+                  onClick={() => setSmartView('pending')}
+                >
+                  <Clock3 size={14} />
+                  <span>Ждут решения</span>
+                  <b className={`rail-badge ${counts.pending ? 'danger' : ''}`}>
+                    {fmt(counts.pending)}
+                  </b>
+                </button>
+                <button
+                  className={`rail-item ${smartView === 'confirmed' ? 'active' : ''}`}
+                  onClick={() => setSmartView('confirmed')}
+                >
+                  <Check size={14} />
+                  <span>Подтверждённые</span>
+                  <b className={`rail-badge ${counts.confirmed ? 'ok' : ''}`}>
+                    {fmt(counts.confirmed)}
+                  </b>
+                </button>
+                <button
+                  className={`rail-item ${smartView === 'rejected' ? 'active' : ''}`}
+                  onClick={() => setSmartView('rejected')}
+                >
+                  <X size={14} />
+                  <span>Отклонённые</span>
+                  <b className="rail-badge">{fmt(counts.rejected)}</b>
+                </button>
+                <button
+                  className={`rail-item ${smartView === 'control' ? 'active' : ''}`}
+                  onClick={() => setSmartView('control')}
+                >
+                  <CheckCheck size={14} />
+                  <span>Контроль чистых</span>
+                  <b className="rail-badge">{fmt(controlMeta.total_unflagged)}</b>
+                </button>
+                <button
+                  className={`rail-item ${smartView === 'integrity' ? 'active' : ''}`}
+                  onClick={() => setSmartView('integrity')}
+                >
+                  <Layers3 size={14} />
+                  <span>Битые и дубли</span>
+                  <b className="rail-badge">{fmt(counts.integrity)}</b>
+                </button>
+                <button
+                  className={`rail-item ${smartView === 'all' ? 'active' : ''}`}
+                  onClick={() => setSmartView('all')}
+                >
+                  <ImageIcon size={14} />
+                  <span>Все изображения</span>
+                  <b className="rail-badge">{fmt(items.length)}</b>
+                </button>
+              </div>
+
+              {classesList.length > 0 && (
+                <div className="rail-section">
+                  <div className="rail-title">
+                    <span>Классы ({classesList.length})</span>
+                    {classFilter !== 'all' && (
+                      <button className="rail-clear" onClick={() => setClassFilter('all')}>
+                        Сбросить
+                      </button>
+                    )}
+                  </div>
+                  {classesList.map((c) => (
+                    <button
+                      key={c.name}
+                      className={`rail-item cls-item ${classFilter === c.name ? 'active' : ''}`}
+                      onClick={() => setClassFilter(classFilter === c.name ? 'all' : c.name)}
+                    >
+                      <div className="cls-item-top">
+                        <span>{c.name}</span>
+                        <b className="rail-badge">{fmt(c.count)}</b>
+                      </div>
+                      <div className="cls-bar">
+                        <i style={{ width: `${Math.max(5, c.pct)}%` }} />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {Object.keys(counts.dets).length > 0 && (
+                <div className="rail-section">
+                  <div className="rail-title">
+                    <span>Детекторы</span>
+                    {detectorFilter !== 'all' && (
+                      <button className="rail-clear" onClick={() => setDetectorFilter('all')}>
+                        Сбросить
+                      </button>
+                    )}
+                  </div>
+                  {Object.entries(counts.dets).map(([d, cnt]) => (
+                    <button
+                      key={d}
+                      className={`rail-item ${detectorFilter === d ? 'active' : ''}`}
+                      onClick={() => setDetectorFilter(detectorFilter === d ? 'all' : d)}
+                    >
+                      <Sparkles size={13} />
+                      <span>{detName(d)}</span>
+                      <b className="rail-badge">{fmt(cnt)}</b>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rail-footer">
+              <div className="engine-status">
+                <i className={`dot ${health ? '' : 'off'}`} />
+                <span>
+                  {health
+                    ? health.onnx_ready
+                      ? 'ResNet18 224×224 ONNX'
+                      : 'Локальный движок готов'
+                    : 'Служба не подключена'}
+                </span>
+              </div>
+              <small>Локально · Read-Only · v{health?.version || '0.3.0'}</small>
+            </div>
+          </aside>
+
+          {/* ==================== CENTER STAGE ==================== */}
+          <section className="stage">
+            {!project ? (
+              <div className="onboard-stage">
+                <div className="onboard-card">
+                  <div className="onboard-icon">
+                    <FolderOpen size={24} />
+                  </div>
+                  <h2>Создайте первый проект аудита</h2>
+                  <p>
+                    SetLens проверит датасет изображений на подменённые метки (Cleanlab), визуальные
+                    выбросы и дубликаты полностью локально без изменения исходных файлов.
+                  </p>
+                  <div className="onboard-actions">
+                    <button className="btn btn-primary" onClick={() => setNewModal(true)}>
+                      <Plus size={15} /> Создать проект
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : !hasDataset ? (
+              <div className="onboard-stage">
+                <div className="onboard-card">
+                  <div className="onboard-icon">
+                    <FolderOpen size={24} />
+                  </div>
+                  <h2>Подключите папку с датасетом</h2>
+                  <p>
+                    Выберите папку со структурой классов или файлом <code>labels.csv</code> —
+                    SetLens автоматически просканирует файлы и сразу запустит поиск подменённых
+                    меток и аномалий.
+                  </p>
+                  <div className="onboard-path">
+                    <input
+                      value={datasetPath}
+                      onChange={(e) => setDatasetPath(e.target.value)}
+                      placeholder="D:\datasets\my-images"
+                      onKeyDown={(e) => e.key === 'Enter' && runOneClickCheck()}
+                    />
+                    {hasDesktopBridge && (
+                      <button
+                        className="btn btn-ghost"
+                        onClick={() => pickFolderAndCheck(false)}
+                      >
+                        Обзор…
+                      </button>
+                    )}
+                  </div>
+                  <div className="onboard-actions">
+                    <button
+                      className="btn btn-primary"
+                      disabled={isRunning || !datasetPath.trim()}
+                      onClick={() => runOneClickCheck()}
+                    >
+                      <Play size={14} /> Загрузить и проверить
+                    </button>
+                  </div>
+                  <div className="onboard-hint">
+                    Режим «только чтение» · Поддерживаются JPG, PNG, BMP, WEBP, TIFF
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="stage-bar">
+                  <div className="search-wrap">
+                    <Search size={14} />
+                    <input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Поиск файла, класса или прогноза…"
+                    />
+                    {query && (
+                      <button onClick={() => setQuery('')} title="Очистить">
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="seg-group" aria-label="Фильтр по риску">
+                    <button
+                      className={`seg-btn ${riskFilter === 'all' ? 'active' : ''}`}
+                      onClick={() => setRiskFilter('all')}
+                    >
+                      Все
+                    </button>
+                    <button
+                      className={`seg-btn ${riskFilter === 'high' ? 'active' : ''}`}
+                      onClick={() => setRiskFilter('high')}
+                    >
+                      ≥75%
+                    </button>
+                    <button
+                      className={`seg-btn ${riskFilter === 'mid' ? 'active' : ''}`}
+                      onClick={() => setRiskFilter('mid')}
+                    >
+                      45–74%
+                    </button>
+                  </div>
+
+                  <select
+                    className="stage-select"
+                    aria-label="Сортировка"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortKey)}
+                  >
+                    <option value="risk">Приоритет ↓</option>
+                    <option value="name">Имя А–Я</option>
+                    <option value="class">Класс А–Я</option>
+                    <option value="status">Статус</option>
+                  </select>
+
+                  <div className="seg-group" aria-label="Вид отображения">
+                    <button
+                      className={`seg-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                      onClick={() => setViewMode('grid')}
+                      title="Визуальная галерея"
+                    >
+                      <Grid2x2 size={14} />
+                    </button>
+                    <button
+                      className={`seg-btn ${viewMode === 'table' ? 'active' : ''}`}
+                      onClick={() => setViewMode('table')}
+                      title="Компактная таблица"
+                    >
+                      <List size={14} />
+                    </button>
+                  </div>
+
+                  {smartView === 'control' && (
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => project && loadControlSample(project.id, controlMeta.seed + 1)}
+                    >
+                      <RefreshCw size={12} /> Новая выборка
+                    </button>
+                  )}
+
+                  {filteredItems.length > 0 && (
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setFocusMode(true)}
+                      title="Открыть полноэкранный режим последовательного разбора"
+                    >
+                      <Maximize2 size={12} /> Разбор
+                    </button>
+                  )}
+
+                  <span className="stage-count">{fmt(filteredItems.length)}</span>
+                </div>
+
+                {activeFilters.length > 0 && (
+                  <div className="chips-bar">
+                    {activeFilters.map((f) => (
+                      <button key={f.key} className="chip" onClick={f.clear}>
+                        <span>{f.label}</span>
+                        <X size={11} />
+                      </button>
+                    ))}
+                    <button className="chips-clear" onClick={clearFilters}>
+                      Сбросить всё
+                    </button>
+                  </div>
+                )}
+
+                <div className="stage-scroll">
+                  {!visibleItems.length ? (
+                    <div className="empty-stage">
+                      <b>Нет изображений по выбранным фильтрам</b>
+                      Попробуйте переключить выборку слева или сбросить фильтры.
+                    </div>
+                  ) : viewMode === 'grid' ? (
+                    <div className="photo-grid">
+                      {visibleItems.map((i) => {
+                        const isSel = activeItem?.id === i.id
+                        const tier = riskTier(i.risk)
+                        const pct = i.risk != null ? Math.round(i.risk * 100) : null
+                        return (
+                          <div
+                            key={i.id}
+                            className={`photo-tile ${isSel ? 'selected' : ''}`}
+                            onClick={() => {
+                              setSelectedId(i.id)
+                              setInspTab('item')
+                            }}
+                            onDoubleClick={() =>
+                              i.validation_status !== 'corrupt' && setLightboxItem(i)
+                            }
+                          >
+                            <div className="tile-thumb">
+                              {i.validation_status === 'corrupt' ? (
+                                <div className="tile-corrupt">
+                                  <AlertTriangle size={22} />
+                                  <span>Битый файл</span>
+                                </div>
+                              ) : (
+                                <img
+                                  src={`${API}/images/${i.id}/preview`}
+                                  loading="lazy"
+                                  alt={i.file_name}
+                                />
+                              )}
+                              <div className="tile-badges">
+                                {pct != null ? (
+                                  <span className={`risk-tag ${tier}`}>{pct}%</span>
+                                ) : (
+                                  <span />
+                                )}
+                                {i.review_status && i.review_status !== 'pending' && (
+                                  <span className={`rev-dot ${i.review_status}`}>
+                                    {i.review_status === 'confirmed' ? (
+                                      <Check size={12} />
+                                    ) : i.review_status === 'rejected' ? (
+                                      <X size={12} />
+                                    ) : (
+                                      <Clock3 size={11} />
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="tile-meta">
+                              <div className="tile-name" title={i.file_name}>
+                                {i.file_name}
+                              </div>
+                              <div className="tile-class-line">
+                                <span>{i.class_name}</span>
+                                {i.predicted_label && i.predicted_label !== i.class_name && (
+                                  <span className="tile-pred">→ {i.predicted_label}</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>ФАЙЛ</th>
+                            <th>МЕТКА / ПРОГНОЗ</th>
+                            <th>ПРИЧИНА</th>
+                            <th>РИСК</th>
+                            <th>СТАТУС</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visibleItems.map((i) => {
+                            const isSel = activeItem?.id === i.id
+                            const tier = riskTier(i.risk)
+                            const pct = i.risk != null ? Math.round(i.risk * 100) : null
+                            return (
+                              <tr
+                                key={i.id}
+                                className={isSel ? 'selected' : ''}
+                                onClick={() => {
+                                  setSelectedId(i.id)
+                                  setInspTab('item')
+                                }}
+                                onDoubleClick={() =>
+                                  i.validation_status !== 'corrupt' && setLightboxItem(i)
+                                }
+                              >
+                                <td>
+                                  <div className="tbl-file">
+                                    {i.validation_status === 'corrupt' ? (
+                                      <div className="tbl-corrupt">
+                                        <AlertTriangle size={14} />
+                                      </div>
+                                    ) : (
+                                      <img
+                                        src={`${API}/images/${i.id}/preview`}
+                                        loading="lazy"
+                                        alt=""
+                                      />
+                                    )}
+                                    <div>
+                                      <b>{i.file_name}</b>
+                                      <small>{i.file_path}</small>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td>
+                                  <div className="tile-class-line">
+                                    <span style={{ color: 'var(--ink)' }}>{i.class_name}</span>
+                                    {i.predicted_label && i.predicted_label !== i.class_name && (
+                                      <span className="tile-pred">→ {i.predicted_label}</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td style={{ maxWidth: 260 }}>
+                                  {i.reasons_list?.[0] ||
+                                    i.reasons ||
+                                    (i.validation_status === 'corrupt'
+                                      ? 'Не удалось декодировать'
+                                      : '—')}
+                                </td>
+                                <td>
+                                  {pct != null ? (
+                                    <span className={`risk-tag ${tier}`}>{pct}%</span>
+                                  ) : (
+                                    '—'
+                                  )}
+                                </td>
+                                <td>
+                                  <span
+                                    className={`status-pill ${i.review_status || i.validation_status}`}
+                                  >
+                                    {STATUS_LABELS[i.review_status || i.validation_status] || '—'}
+                                  </span>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {totalPages > 1 && (
+                    <div className="pager-bar">
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        disabled={safePage === 0}
+                        onClick={() => setPageIdx(safePage - 1)}
+                      >
+                        <ArrowLeft size={13} /> Назад
+                      </button>
+                      <span>
+                        {safePage + 1} / {totalPages}
+                      </span>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        disabled={safePage >= totalPages - 1}
+                        onClick={() => setPageIdx(safePage + 1)}
+                      >
+                        Вперёд <ArrowRight size={13} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* ==================== RIGHT INSPECTOR PANE ==================== */}
+          <aside className="inspector">
+            <div className="insp-tabs">
+              <div className="seg-group">
+                <button
+                  className={`seg-btn ${inspTab === 'item' ? 'active' : ''}`}
+                  onClick={() => setInspTab('item')}
+                >
+                  Инспектор
+                </button>
+                <button
+                  className={`seg-btn ${inspTab === 'summary' ? 'active' : ''}`}
+                  onClick={() => setInspTab('summary')}
+                >
+                  Сводка
+                </button>
+              </div>
+              {project && (
+                <button
+                  className="btn-icon btn-sm"
+                  title="Обновить данные"
+                  onClick={() => loadProject(project)}
+                >
+                  <RefreshCw size={12} />
+                </button>
+              )}
+            </div>
+
+            <div className="insp-scroll">
+              {inspTab === 'item' && activeItem ? (
+                renderInspectorDetails(activeItem, false)
+              ) : (
+                <>
+                  <div className="stat-grid">
+                    <div className="stat-card">
+                      <span>Всего файлов</span>
+                      <strong>{fmt(summary?.images?.total)}</strong>
+                    </div>
+                    <div className={`stat-card ${counts.flagged ? 'warn' : ''}`}>
+                      <span>Сигналов</span>
+                      <strong>{fmt(summary?.findings)}</strong>
+                    </div>
+                    <div className={`stat-card ${counts.confirmed ? 'ok' : ''}`}>
+                      <span>Подтверждено</span>
+                      <strong>{fmt(summary?.reviews?.confirmed)}</strong>
+                    </div>
+                    <div className={`stat-card ${summary?.images?.corrupt ? 'danger' : ''}`}>
+                      <span>Битых / Дубли</span>
+                      <strong>
+                        {fmt(summary?.images?.corrupt)} / {fmt(summary?.images?.duplicates)}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {summary?.imbalance_warning && (
+                    <div className="signal-card">
+                      <div className="signal-card-head">
+                        <span>Дисбаланс классов</span>
+                      </div>
+                      <div>{summary.imbalance_warning}</div>
+                    </div>
+                  )}
+
+                  <div className="summary-block">
+                    <div className="summary-block-title">
+                      <span>Профиль сигналов</span>
+                      <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
+                        {fmt(counts.high + counts.mid + counts.low)}
+                      </span>
+                    </div>
+                    <div className="stacked-bar">
+                      {counts.high > 0 && (
+                        <i
+                          className="high"
+                          style={{
+                            width: `${(counts.high / Math.max(1, counts.high + counts.mid + counts.low)) * 100}%`,
+                          }}
+                        />
+                      )}
+                      {counts.mid > 0 && (
+                        <i
+                          className="mid"
+                          style={{
+                            width: `${(counts.mid / Math.max(1, counts.high + counts.mid + counts.low)) * 100}%`,
+                          }}
+                        />
+                      )}
+                      {counts.low > 0 && (
+                        <i
+                          className="low"
+                          style={{
+                            width: `${(counts.low / Math.max(1, counts.high + counts.mid + counts.low)) * 100}%`,
+                          }}
+                        />
+                      )}
+                    </div>
+                    <div className="mini-legend">
+                      <span style={{ color: '#f87171' }}>≥75%: {fmt(counts.high)}</span>
+                      <span style={{ color: '#fbbf24' }}>45–74%: {fmt(counts.mid)}</span>
+                      <span style={{ color: '#60a5fa' }}>&lt;45%: {fmt(counts.low)}</span>
+                    </div>
+                  </div>
+
+                  <div className="summary-block">
+                    <div className="summary-block-title">
+                      <span>Папка датасета (Read-Only)</span>
+                      <button className="rail-clear" onClick={() => setParamsModal(true)}>
+                        Изменить
+                      </button>
+                    </div>
+                    <div className="path-chip">{project?.dataset_path || 'Не выбрана'}</div>
+                  </div>
+
+                  {runs.length > 0 && (
+                    <div className="summary-block">
+                      <div className="summary-block-title">
+                        <span>Последние запуски</span>
+                        <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
+                          {runs.length}
+                        </span>
+                      </div>
+                      {runs.slice(0, 5).map((r) => (
+                        <div className="run-history-item" key={r.id}>
+                          <span>{new Date(r.started_at).toLocaleString('ru-RU')}</span>
+                          <span style={{ fontFamily: 'var(--font-mono)' }}>
+                            {fmt(r.findings_count)} сигн. · {r.duration ? `${r.duration.toFixed(1)}с` : '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {summary?.scan_issues?.length > 0 && (
+                    <div className="summary-block">
+                      <div className="summary-block-title">
+                        <span>Проблемы сканирования</span>
+                        <span style={{ color: '#f87171' }}>{summary.scan_issues.length}</span>
+                      </div>
+                      {summary.scan_issues.slice(0, 6).map((iss: any, idx: number) => (
+                        <div className="path-chip" key={idx}>
+                          {iss.item_path} — {iss.detail}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* ==================== FOCUS CULLING OVERLAY (Explicit only!) ==================== */}
+      {focusMode && activeItem && (
+        <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && setFocusMode(false)}>
+          <div className="lightbox-box" role="dialog" aria-modal="true" aria-label="Режим разбора очереди">
+            <div className="lightbox-head">
+              <div>
+                <b>Режим разбора очереди · {activeItem.file_name}</b>
+                <small>
+                  Клавиши: 1 — Проблема · 2 — В порядке · 3 — Отложить · ←/→ — Навигация · Esc —
+                  Выход
+                </small>
+              </div>
+              <button className="btn-icon" onClick={() => setFocusMode(false)}>
+                <X size={16} />
               </button>
             </div>
-            <label>
+            <div className="focus-split">
+              <div className="lightbox-canvas">
+                {activeItem.validation_status === 'corrupt' ? (
+                  <div className="tile-corrupt">
+                    <AlertTriangle size={36} />
+                    <span>Файл повреждён или не декодируется</span>
+                  </div>
+                ) : (
+                  <img
+                    key={activeItem.id}
+                    src={`${API}/images/${activeItem.id}/preview`}
+                    alt={activeItem.file_name}
+                  />
+                )}
+              </div>
+              <div className="focus-side">{renderInspectorDetails(activeItem, true)}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== FULLSCREEN ZOOM LIGHTBOX ==================== */}
+      {lightboxItem && (
+        <div
+          className="backdrop"
+          onMouseDown={(e) => e.target === e.currentTarget && setLightboxItem(null)}
+        >
+          <div className="lightbox-box" role="dialog" aria-modal="true" aria-label="Режим разбора очереди">
+            <div className="lightbox-head">
+              <div>
+                <b>{lightboxItem.file_name}</b>
+                <small>
+                  {lightboxItem.file_path} · {lightboxItem.width || '?'}×
+                  {lightboxItem.height || '?'} · {fmtSize(lightboxItem.size)}
+                </small>
+              </div>
+              <button className="btn-icon" onClick={() => setLightboxItem(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="lightbox-canvas">
+              <img
+                src={`${API}/images/${lightboxItem.id}/preview`}
+                alt={lightboxItem.file_name}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== NEW PROJECT MODAL ==================== */}
+      {newModal && (
+        <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && setNewModal(false)}>
+          <div className="modal-box" role="dialog" aria-modal="true">
+            <div className="modal-head">
+              <h2>Новый проект</h2>
+              <button className="btn-icon" onClick={() => setNewModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <label className="field">
               Название проекта
               <input
                 autoFocus
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Например, CIFAR-10 аудит"
+                placeholder="Например, Аудит датасета цветов"
                 onKeyDown={(e) => e.key === 'Enter' && createProject()}
               />
             </label>
-            <label>
-              Путь к датасету <span className="optional">необязательно</span>
-              <div className="modal-path-row">
+            <label className="field">
+              Папка датасета (необязательно)
+              <div className="field-row">
+                <input
+                  value={newPath}
+                  onChange={(e) => setNewPath(e.target.value)}
+                  placeholder="D:\datasets\my-images"
+                />
+                {hasDesktopBridge && (
+                  <button
+                    className="btn btn-ghost"
+                    onClick={async () => {
+                      const p = await window.pywebview?.api?.pick_folder?.()
+                      if (p) setNewPath(p)
+                    }}
+                  >
+                    Обзор…
+                  </button>
+                )}
+              </div>
+            </label>
+            <div className="modal-footer">
+              <button className="btn btn-ghost" onClick={() => setNewModal(false)}>
+                Отмена
+              </button>
+              <button
+                className="btn btn-primary"
+                disabled={!newName.trim()}
+                onClick={createProject}
+              >
+                Создать проект
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== PARAMETERS & SETTINGS MODAL ==================== */}
+      {paramsModal && project && (
+        <div
+          className="backdrop"
+          onMouseDown={(e) => e.target === e.currentTarget && setParamsModal(false)}
+        >
+          <div className="modal-box" role="dialog" aria-modal="true">
+            <div className="modal-head">
+              <h2>Параметры проверки и проекта</h2>
+              <button className="btn-icon" onClick={() => setParamsModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <label className="field">
+              Путь к папке датасета (Read-Only)
+              <div className="field-row">
                 <input
                   value={datasetPath}
                   onChange={(e) => setDatasetPath(e.target.value)}
@@ -772,729 +1848,59 @@ export default function App() {
                 />
                 {hasDesktopBridge && (
                   <button
-                    type="button"
-                    className="button secondary compact"
-                    onClick={pickFolder}
+                    className="btn btn-ghost"
+                    onClick={() => pickFolderAndCheck(false)}
                   >
-                    <FolderOpen size={14} />
                     Обзор…
                   </button>
                 )}
               </div>
             </label>
-            <div className="modal-note">
-              <CircleHelp size={16} />
-              Поддерживаются папки классов ImageFolder и файл labels.csv. Изображения не
-              копируются и не изменяются.
-            </div>
-            <div className="modal-actions">
-              <button className="button secondary" onClick={() => setModal(false)}>
-                Отмена
-              </button>
-              <button
-                className="button primary"
-                onClick={createProject}
-                disabled={!newName.trim()}
-              >
-                Создать проект
-                <ArrowRight size={15} />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {zoomItem && (
-        <div
-          className="modal-backdrop zoom-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setZoomItem(null)
-          }}
-        >
-          <div className="zoom-modal">
-            <div className="zoom-head">
-              <div>
-                <b>{zoomItem.file_name}</b>
-                <small>
-                  {zoomItem.file_path} · {zoomItem.width || '?'}×{zoomItem.height || '?'} ·{' '}
-                  {fmtSize(zoomItem.size)}
-                </small>
-              </div>
-              <button className="icon-button" onClick={() => setZoomItem(null)}>
-                <X size={18} />
-              </button>
-            </div>
-            <div className="zoom-canvas">
-              <img src={`${API}/images/${zoomItem.id}/preview`} alt={zoomItem.file_name} />
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function pageDescription(p: Page) {
-  return (
-    {
-      overview: 'Состояние проекта и сводка последнего анализа.',
-      dataset: 'Структура набора, целостность файлов и распределение по классам.',
-      analysis: 'Выберите методы, параметры и запустите локальный анализ.',
-      results: 'Ранжированный список кандидатов с сигналами подозрительности и причинами.',
-      review: 'Выборочный аудит находок и контрольной выборки с сохранением решений.',
-      reports: 'Сводная статистика, история запусков и безопасный экспорт.',
-      modules: 'Состав анализаторов, используемые модели и их ограничения.',
-      settings: 'Параметры проекта, локального хранения и обработки данных.',
-    } as Record<Page, string>
-  )[p]
-}
-
-function Empty({ onCreate }: { onCreate: () => void }) {
-  return (
-    <div className="empty-start">
-      <div className="empty-icon">
-        <Database size={25} />
-      </div>
-      <div className="eyebrow">НАЧАЛО РАБОТЫ</div>
-      <h1>Создайте проект анализа</h1>
-      <p>
-        SetLens проверяет структуру датасета, выявляет потенциально подменённые метки (Confident
-        Learning / Cleanlab) и визуальные аномалии на эмбеддингах ResNet18. Исходные файлы
-        остаются нетронутыми.
-      </p>
-      <button className="button primary" onClick={onCreate}>
-        <Plus size={16} />
-        Создать проект
-      </button>
-    </div>
-  )
-}
-
-function Overview({ summary: s, items, runs, onGo, onAnalyze }: any) {
-  const total = s?.images?.total || 0
-  const scanned = total > 0
-  const pending = s?.reviews?.pending || 0
-  const confirmed = s?.reviews?.confirmed || 0
-  const rejected = s?.reviews?.rejected || 0
-  const findings = s?.findings || 0
-  const path = s?.project?.dataset_path
-  const demo = String(path || '').toLowerCase().includes('demo_dataset')
-
-  const reviewedCount = confirmed + rejected
-  const auditPct = findings > 0 ? Math.min(100, Math.round((reviewedCount / findings) * 100)) : 0
-  const ringRadius = 32
-  const ringCirc = 2 * Math.PI * ringRadius
-  const ringOffset = ringCirc * (1 - auditPct / 100)
-
-  const riskStats = useMemo(() => {
-    let high = 0
-    let mid = 0
-    let low = 0
-    for (const i of (items || []) as Item[]) {
-      if (i.risk == null) continue
-      if (i.risk >= 0.75) high++
-      else if (i.risk >= 0.45) mid++
-      else low++
-    }
-    return { high, mid, low, total: high + mid + low }
-  }, [items])
-
-  const next = scanned
-    ? pending > 0
-      ? { title: 'Проверить кандидатов', icon: CheckCheck, action: () => onGo('review') }
-      : { title: 'Запустить анализ', icon: Activity, action: onAnalyze }
-    : { title: 'Выбрать папку датасета', icon: FolderOpen, action: () => onGo('dataset') }
-  const NextIcon = next.icon
-
-  const heroTitle = !scanned
-    ? 'Начните с выбора набора данных'
-    : pending > 0
-      ? 'Анализ завершён — проверьте кандидатов'
-      : s?.last_run
-        ? 'Все сигналы последнего запуска разобраны'
-        : 'Набор данных готов к анализу'
-
-  const heroDesc = !scanned
-    ? 'Укажите папку с изображениями. SetLens проверит файлы без изменения оригиналов, затем вы выберете методы анализа.'
-    : pending > 0
-      ? `Найдено ${fmt(findings)} подозрительных объектов, из них ${fmt(pending)} ждут вашего решения. Откройте очередь, чтобы подтвердить ошибки меток или отклонить ложные сигналы.`
-      : s?.last_run
-        ? 'Очередь проверки пуста. Можно экспортировать очищенный архив и PDF-отчёт или повторно запустить анализ с другими параметрами.'
-        : 'Изучите сводку по классам и целостности, затем запустите анализ ResNet18 + Cleanlab.'
-
-  return (
-    <>
-      <section className={scanned ? 'welcome-panel welcome-scanned' : 'welcome-panel'}>
-        <div className="welcome-copy">
-          <span className="eyebrow">SETLENS / АУДИТ ДАТАСЕТОВ</span>
-          <h2>{heroTitle}</h2>
-          <p>{heroDesc}</p>
-          {path && (
-            <div className="welcome-path">
-              <FolderOpen size={16} />
-              <span>{path}</span>
-            </div>
-          )}
-          <button className="button primary welcome-action" onClick={next.action}>
-            <NextIcon size={18} />
-            {next.title}
-            <ArrowRight size={17} />
-          </button>
-        </div>
-        <aside className="welcome-focus">
-          <span className="focus-kicker">
-            {scanned ? (s?.last_run ? 'ПРОГРЕСС АУДИТА' : 'СЛЕДУЮЩИЙ ШАГ') : 'ПЕРВЫЙ ШАГ'}
-          </span>
-          {scanned && s?.last_run ? (
-            <>
-              <div className="gauge-row">
-                <svg className="audit-ring" viewBox="0 0 80 80" aria-label={`Проверено ${auditPct}%`}>
-                  <circle className="audit-ring-bg" cx="40" cy="40" r={ringRadius} />
-                  <circle
-                    className="audit-ring-fg"
-                    cx="40"
-                    cy="40"
-                    r={ringRadius}
-                    strokeDasharray={ringCirc}
-                    strokeDashoffset={ringOffset}
-                  />
-                  <text className="audit-ring-text" x="40" y="40">
-                    {auditPct}%
-                  </text>
-                </svg>
-                <div className="gauge-meta">
-                  <strong className="focus-value">{fmt(pending > 0 ? pending : findings)}</strong>
-                  <b>{pending > 0 ? 'ждут проверки' : 'сигналов найдено'}</b>
-                </div>
-              </div>
-              <p>
-                {pending > 0
-                  ? `Разобрано ${fmt(reviewedCount)} из ${fmt(findings)}. Проверьте верх очереди и подтвердите либо отклоните сигнал.`
-                  : 'Новых непроверенных сигналов нет. Результаты доступны в журнале.'}
-              </p>
-              <button
-                className="focus-link"
-                onClick={() => onGo(pending > 0 ? 'review' : 'results')}
-              >
-                {pending > 0 ? 'Открыть очередь' : 'Открыть результаты'}
-                <ArrowRight size={14} />
-              </button>
-            </>
-          ) : scanned ? (
-            <>
-              <strong className="focus-step">02</strong>
-              <b>Датасет просканирован</b>
-              <p>
-                Индекс построен ({fmt(total)} файлов). Переходите к выбору методов и запуску анализа.
-              </p>
-              <button className="focus-link" onClick={onAnalyze}>
-                Перейти к анализу
-                <ArrowRight size={14} />
-              </button>
-            </>
-          ) : (
-            <>
-              <strong className="focus-step">01</strong>
-              <b>Проверка папки</b>
-              <p>SetLens определит структуру набора и проверит декодирование всех файлов.</p>
-              <span className="focus-local">
-                <ShieldAlert size={14} />
-                Обработка выполняется локально
-              </span>
-            </>
-          )}
-        </aside>
-      </section>
-
-      <div className="workflow-strip">
-        <button
-          onClick={() => onGo('dataset')}
-          className={scanned ? 'workflow-step step-done' : 'workflow-step step-current'}
-        >
-          <span>01</span>
-          <div>
-            <b>Набор данных</b>
-            <small>{scanned ? 'Проверен' : 'Выбрать и проверить'}</small>
-          </div>
-          {scanned && <Check size={17} />}
-        </button>
-        <i />
-        <button
-          onClick={() => onGo('analysis')}
-          className={
-            s?.last_run
-              ? 'workflow-step step-done'
-              : scanned
-                ? 'workflow-step step-current'
-                : 'workflow-step step-wait'
-          }
-        >
-          <span>02</span>
-          <div>
-            <b>Анализ</b>
-            <small>{s?.last_run ? 'Запуск выполнен' : 'Выбрать методы'}</small>
-          </div>
-          {s?.last_run && <Check size={17} />}
-        </button>
-        <i />
-        <button
-          onClick={() => onGo('review')}
-          className={
-            pending
-              ? 'workflow-step step-current'
-              : s?.last_run
-                ? 'workflow-step step-done'
-                : 'workflow-step step-wait'
-          }
-        >
-          <span>03</span>
-          <div>
-            <b>Выборочный аудит</b>
-            <small>{pending ? `${pending} ждут проверки` : 'Проверить находки'}</small>
-          </div>
-          {s?.last_run && !pending && <Check size={17} />}
-        </button>
-      </div>
-
-      {scanned && (
-        <>
-          <div className="overview-lower">
-            <section className="dataset-snapshot">
-              <div className="snapshot-heading">
-                <div>
-                  <span className="eyebrow">ТЕКУЩИЙ НАБОР</span>
-                  <h3>Состояние данных</h3>
-                </div>
-                <button className="text-button" onClick={() => onGo('dataset')}>
-                  Открыть набор <ArrowRight size={15} />
-                </button>
-              </div>
-              <div className="snapshot-values">
-                <div>
-                  <strong>{fmt(total)}</strong>
-                  <span>изображений</span>
-                </div>
-                <div>
-                  <strong>{fmt(s?.images?.classes)}</strong>
-                  <span>классов</span>
-                </div>
-                <div className={s?.images?.corrupt ? 'snapshot-warn' : ''}>
-                  <strong>{fmt(s?.images?.corrupt)}</strong>
-                  <span>нечитаемых</span>
-                </div>
-                <div className={s?.images?.duplicates ? 'snapshot-warn' : ''}>
-                  <strong>{fmt(s?.images?.duplicates)}</strong>
-                  <span>дубликатов</span>
-                </div>
-              </div>
-              <p className="snapshot-caption">
-                «Нечитаемые» — файлы, которые не удалось декодировать.
-                {demo
-                  ? ' В демонстрационном наборе намеренно добавлены подменённые метки, кросс-классовый дубликат и повреждённый файл.'
-                  : ''}
-              </p>
-            </section>
-
-            <section className="risk-dist-panel">
-              <div className="snapshot-heading">
-                <div>
-                  <span className="eyebrow">ПРОФИЛЬ СИГНАЛОВ</span>
-                  <h3>Распределение по приоритету</h3>
-                </div>
-                {riskStats.total > 0 && (
-                  <button className="text-button" onClick={() => onGo('results')}>
-                    Таблица <ArrowRight size={15} />
-                  </button>
-                )}
-              </div>
-              {riskStats.total > 0 ? (
-                <>
-                  <div
-                    className="risk-stacked-bar"
-                    title={`Высокий: ${riskStats.high}, Средний: ${riskStats.mid}, Низкий: ${riskStats.low}`}
+            <div className="field">
+              Активные методы обнаружения
+              <div style={{ marginTop: 6 }}>
+                {(modules.length
+                  ? modules
+                  : [
+                      {
+                        id: 'label_quality',
+                        name: 'Подмена меток (Cleanlab)',
+                        description: 'ResNet18 224×224 + L2Norm + 5-fold OOF LogisticRegression.',
+                      },
+                      {
+                        id: 'visual_anomaly',
+                        name: 'Визуальные аномалии (Isolation Forest)',
+                        description: 'Поиск статистических выбросов внутри классов (z ≥ 2.2).',
+                      },
+                      {
+                        id: 'duplicates',
+                        name: 'Полные дубликаты (SHA-256)',
+                        description: 'Точные и кросс-классовые дубликаты с OOF-выбором оригинала.',
+                      },
+                    ]
+                ).map((m: any) => (
+                  <label
+                    className={`check-card ${detectors.includes(m.id) ? 'on' : ''}`}
+                    key={m.id}
                   >
-                    {riskStats.high > 0 && (
-                      <span
-                        className="seg-high"
-                        style={{ width: `${(riskStats.high / riskStats.total) * 100}%` }}
-                      />
-                    )}
-                    {riskStats.mid > 0 && (
-                      <span
-                        className="seg-mid"
-                        style={{ width: `${(riskStats.mid / riskStats.total) * 100}%` }}
-                      />
-                    )}
-                    {riskStats.low > 0 && (
-                      <span
-                        className="seg-low"
-                        style={{ width: `${(riskStats.low / riskStats.total) * 100}%` }}
-                      />
-                    )}
-                  </div>
-                  <div className="risk-legend">
+                    <input
+                      type="checkbox"
+                      checked={detectors.includes(m.id)}
+                      onChange={() => toggleDetector(m.id)}
+                    />
                     <div>
-                      <small>
-                        <i className="seg-high" /> Высокий (≥75%)
-                      </small>
-                      <b>{fmt(riskStats.high)}</b>
+                      <b>{m.name}</b>
+                      <small>{m.description}</small>
                     </div>
-                    <div>
-                      <small>
-                        <i className="seg-mid" /> Средний (45–74%)
-                      </small>
-                      <b>{fmt(riskStats.mid)}</b>
-                    </div>
-                    <div>
-                      <small>
-                        <i className="seg-low" /> Низкий (&lt;45%)
-                      </small>
-                      <b>{fmt(riskStats.low)}</b>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="risk-dist-empty">
-                  Запустите анализ во вкладке «Анализ», чтобы получить ранжированный профиль
-                  сигналов по уровню риска.
-                </div>
-              )}
-            </section>
-          </div>
-
-          {s?.last_run && (
-            <section className="latest-run-strip">
-              <div>
-                <span className="eyebrow">ПОСЛЕДНИЙ АНАЛИЗ</span>
-                <b>
-                  {fmt(s.last_run.processed_count)} обработано <i>·</i>{' '}
-                  {fmt(s.last_run.findings_count)} сигналов
-                </b>
-                <small>{new Date(s.last_run.started_at).toLocaleString('ru-RU')}</small>
-              </div>
-              <button className="text-button" onClick={() => onGo('results')}>
-                Посмотреть результаты <ArrowRight size={15} />
-              </button>
-            </section>
-          )}
-        </>
-      )}
-
-      <p className="scope-note">
-        <ShieldAlert size={16} />
-        Автоматические оценки указывают на признаки подозрительности для выборочного аудита и не
-        доказывают злонамеренное отравление.
-      </p>
-
-      <details className="history-disclosure">
-        <summary>
-          История запусков <span>{runs?.length || 0} записей</span>
-        </summary>
-        <RunsTable runs={runs} />
-      </details>
-    </>
-  )
-}
-
-function PanelTitle({ title, note }: any) {
-  return (
-    <div className="panel-title">
-      <div>
-        <h2>{title}</h2>
-        <span>{note}</span>
-      </div>
-    </div>
-  )
-}
-
-function RunsTable({ runs }: any) {
-  return (
-    <div className="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>ДАТА И ВРЕМЯ</th>
-            <th>МЕТОДЫ</th>
-            <th>ОБРАБОТАНО</th>
-            <th>СИГНАЛЫ</th>
-            <th>ВРЕМЯ</th>
-            <th>СОСТОЯНИЕ</th>
-          </tr>
-        </thead>
-        <tbody>
-          {runs?.length ? (
-            runs.map((r: any) => (
-              <tr key={r.id}>
-                <td>{new Date(r.started_at).toLocaleString('ru-RU')}</td>
-                <td>
-                  {(() => {
-                    try {
-                      return JSON.parse(r.configuration).detectors.map(detectorName).join(', ')
-                    } catch {
-                      return '—'
-                    }
-                  })()}
-                </td>
-                <td>{fmt(r.processed_count)}</td>
-                <td>{fmt(r.findings_count)}</td>
-                <td>{r.duration ? `${r.duration.toFixed(1)} с` : '—'}</td>
-                <td>
-                  <Status value={r.status} />
-                </td>
-              </tr>
-            ))
-          ) : (
-            <tr>
-              <td colSpan={6} className="empty-cell">
-                Запусков пока нет.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function Status({ value }: any) {
-  const labels: Record<string, string> = {
-    valid: 'Корректен',
-    duplicate: 'Дубликат',
-    corrupt: 'Повреждён',
-    pending: 'Не проверено',
-    confirmed: 'Подтверждено',
-    rejected: 'Отклонено',
-    changed_reason: 'Причина изменена',
-    deferred: 'Отложено',
-    completed: 'Завершён',
-    running: 'Выполняется',
-    queued: 'В очереди',
-    cancelling: 'Остановка…',
-    cancelled: 'Отменён',
-    failed: 'Ошибка',
-    available: 'Доступен',
-    experimental: 'Экспериментальный',
-  }
-  return <span className={`status status-${value}`}>{labels[value] || value || '—'}</span>
-}
-
-function DatasetPage({
-  project,
-  datasetPath,
-  setDatasetPath,
-  onPickFolder,
-  onSave,
-  summary: s,
-  items,
-  onScan,
-  busy,
-}: any) {
-  const total = s?.images?.total || 0
-  const classes = Object.entries(s?.class_counts || {}).sort(
-    (a: any, b: any) => Number(b[1]) - Number(a[1])
-  )
-  const maxCount = classes.length ? Math.max(...classes.map((c: any) => Number(c[1]))) : 1
-  const scanIssues: any[] = s?.scan_issues || []
-
-  return (
-    <>
-      <section className="panel path-panel">
-        <PanelTitle title="Источник данных" note="Локальный путь · исходные файлы не изменяются" />
-        <div className="path-row">
-          <div className="path-input">
-            <FolderOpen size={16} />
-            <input
-              value={datasetPath}
-              onChange={(e) => setDatasetPath(e.target.value)}
-              placeholder="D:\datasets\my-images"
-            />
-            {onPickFolder && (
-              <button className="button secondary compact" onClick={onPickFolder}>
-                Выбрать папку…
-              </button>
-            )}
-            <button className="button secondary compact" onClick={onSave}>
-              Сохранить
-            </button>
-          </div>
-          <button
-            className="button primary"
-            onClick={onScan}
-            disabled={busy || (!project.dataset_path && !datasetPath.trim())}
-          >
-            <Activity size={15} />
-            {busy ? 'Проверка…' : 'Проверить структуру'}
-          </button>
-        </div>
-        <div className="support-line">
-          Поддерживаются ImageFolder (train/class/image, class/image) и файл labels.csv (колонки
-          image_path, label).
-        </div>
-      </section>
-
-      {s?.imbalance_warning && (
-        <div className="inline-warning">
-          <AlertTriangle size={16} />
-          <span>{s.imbalance_warning}</span>
-        </div>
-      )}
-
-      <div className="metric-grid small-grid">
-        {[
-          { label: 'ВСЕГО ФАЙЛОВ', value: total, tone: '' },
-          { label: 'КЛАССОВ', value: s?.images?.classes || 0, tone: '' },
-          {
-            label: 'НЕЧИТАЕМЫЕ ФАЙЛЫ',
-            value: s?.images?.corrupt || 0,
-            tone: s?.images?.corrupt ? 'metric-danger' : '',
-          },
-          {
-            label: 'ПОЛНЫЕ ДУБЛИКАТЫ',
-            value: s?.images?.duplicates || 0,
-            tone: s?.images?.duplicates ? 'metric-warn' : '',
-          },
-        ].map((x) => (
-          <div className={`metric ${x.tone}`} key={x.label}>
-            <div className="metric-top">
-              <span>{x.label}</span>
-            </div>
-            <strong>{fmt(x.value)}</strong>
-          </div>
-        ))}
-      </div>
-
-      <div className="dataset-grid">
-        <section className="panel">
-          <PanelTitle title="Распределение классов" note="Количество и доля изображений" />
-          {classes.length ? (
-            <div className="class-list">
-              {classes.map(([name, count]: any) => {
-                const n = Number(count)
-                const share = total > 0 ? ((n / total) * 100).toFixed(1) : '0.0'
-                return (
-                  <div className="class-row" key={name}>
-                    <span title={name}>{name}</span>
-                    <div className="class-bar">
-                      <i style={{ width: `${Math.max(2, (n / maxCount) * 100)}%` }} />
-                    </div>
-                    <b>
-                      {fmt(n)} <small className="class-share">({share}%)</small>
-                    </b>
-                  </div>
-                )
-              })}
-            </div>
-          ) : (
-            <div className="empty-cell">Укажите датасет и запустите проверку.</div>
-          )}
-        </section>
-
-        <section className="panel">
-          <PanelTitle title="Проверка целостности" note="Результаты последнего сканирования" />
-          <div className="integrity-list">
-            <div>
-              <Check size={16} />
-              <span>Файл доступен и декодируется</span>
-              <b>{fmt(items.filter((i: Item) => i.validation_status === 'valid').length)}</b>
-            </div>
-            <div className="warn">
-              <AlertTriangle size={16} />
-              <span>Не удалось декодировать</span>
-              <b>{fmt(items.filter((i: Item) => i.validation_status === 'corrupt').length)}</b>
-            </div>
-            <div className="muted">
-              <Layers3 size={16} />
-              <span>Полные дубликаты (SHA-256)</span>
-              <b>{fmt(items.filter((i: Item) => i.validation_status === 'duplicate').length)}</b>
-            </div>
-          </div>
-          {scanIssues.length > 0 && (
-            <details className="issues-disclosure">
-              <summary>
-                Журнал проблем сканирования <span>{scanIssues.length}</span>
-              </summary>
-              <div className="issues-list">
-                {scanIssues.map((iss, idx) => (
-                  <div className="issue-item" key={idx}>
-                    <code>{iss.item_path}</code>
-                    <span>{iss.detail}</span>
-                  </div>
+                  </label>
                 ))}
               </div>
-            </details>
-          )}
-          <div className="quiet-note">
-            <CircleHelp size={15} />
-            Сканирование читает файлы и их метаданные в режиме «только чтение».
-          </div>
-        </section>
-      </div>
-    </>
-  )
-}
+            </div>
 
-function AnalysisPage({
-  detectors,
-  setDetectors,
-  contamination,
-  setContamination,
-  cvFolds,
-  setCvFolds,
-  modules,
-  job,
-  onStart,
-  onCancel,
-  busy,
-  runs,
-}: any) {
-  const toggle = (id: string) =>
-    setDetectors((old: string[]) =>
-      old.includes(id) ? old.filter((x) => x !== id) : [...old, id]
-    )
-
-  const isRunning = job && ['queued', 'running', 'cancelling'].includes(job.status)
-
-  return (
-    <>
-      <div className="analysis-grid">
-        <section className="panel methods-panel">
-          <PanelTitle title="Методы обнаружения" note="Выберите проверки для этого запуска" />
-          <div className="method-list">
-            {modules.map((m: any) => (
-              <label
-                className={detectors.includes(m.id) ? 'method method-active' : 'method'}
-                key={m.id}
-              >
-                <input
-                  type="checkbox"
-                  checked={detectors.includes(m.id)}
-                  onChange={() => toggle(m.id)}
-                />
-                <span className="method-check">
-                  {detectors.includes(m.id) && <Check size={13} />}
-                </span>
-                <span className="method-body">
-                  <b>
-                    {m.name}
-                    <Status value={m.state} />
-                  </b>
-                  <small>{m.description}</small>
-                  <em>{m.limitations}</em>
-                </span>
-              </label>
-            ))}
-          </div>
-        </section>
-
-        <section className="panel settings-panel">
-          <PanelTitle title="Настройки запуска" note="Основные параметры" />
-          <details className="advanced-settings" open>
-            <summary>
-              Параметры анализа <b>{cvFolds}-fold · {contamination}%</b>
-            </summary>
-            <div className="setting-line">
-              <label>Число фолдов кросс-валидации (Cleanlab OOF)</label>
-              <div className="range-wrap">
+            <div className="field">
+              Фолды кросс-валидации (Cleanlab OOF)
+              <div className="range-line">
                 <input
                   type="range"
                   min="2"
@@ -1504,14 +1910,11 @@ function AnalysisPage({
                 />
                 <b>{cvFolds}</b>
               </div>
-              <small>
-                Для честной оценки вероятностей без утечки данных рекомендуется 5 фолдов
-                (автоматически снижается, если в классе меньше 5 файлов).
-              </small>
             </div>
-            <div className="setting-line">
-              <label>Чувствительность поиска визуальных аномалий (Isolation Forest)</label>
-              <div className="range-wrap">
+
+            <div className="field">
+              Чувствительность Isolation Forest
+              <div className="range-line">
                 <input
                   type="range"
                   min="1"
@@ -1521,901 +1924,51 @@ function AnalysisPage({
                 />
                 <b>{contamination}%</b>
               </div>
-              <small>Ожидаемая доля визуально нетипичных файлов внутри каждого класса.</small>
             </div>
-          </details>
 
-          <p className="analysis-explainer">
-            Эмбеддинги ResNet18 кэшируются в SQLite по SHA-256: повторный анализ выполняется за
-            считанные секунды.
-          </p>
-
-          <div className="run-actions">
-            <button
-              className="button primary run-button"
-              onClick={onStart}
-              disabled={busy || isRunning || !detectors.length}
-            >
-              <Activity size={17} />
-              {isRunning ? 'Выполняется…' : busy ? 'Запуск…' : 'Запустить анализ'}
-            </button>
-            {isRunning && (
-              <button className="button danger-outline cancel-button" onClick={onCancel}>
-                <Square size={14} />
-                Отменить
-              </button>
-            )}
-          </div>
-
-          {job && (
-            <div className={job.status === 'failed' ? 'job-card job-failed' : 'job-card'}>
-              <div className="job-top">
-                <b>
-                  {job.status === 'running'
-                    ? job.stage || 'Анализ выполняется'
-                    : job.status === 'completed'
-                      ? 'Последний анализ завершён'
-                      : job.status === 'cancelled'
-                        ? 'Анализ отменён'
-                        : job.status === 'failed'
-                          ? 'Ошибка анализа'
-                          : 'Анализ в очереди'}
-                </b>
-                <span>{isRunning && <LoaderCircle className="spin" size={15} />}</span>
+            <div className="danger-zone">
+              <div>
+                <b>Удалить проект «{project.name}»</b>
+                <small>Удалит только метаданные в SQLite. Папка датасета не затрагивается.</small>
               </div>
-              {isRunning && (
-                <>
-                  <div className="progress-track">
-                    <i style={{ width: `${job.progress || 0}%` }} />
-                  </div>
-                  <small>
-                    Обработано {fmt(job.processed || 0)} из {fmt(job.processed_count || 0)} ·{' '}
-                    {job.progress || 0}%
-                  </small>
-                </>
-              )}
-              {job.error && <small>{job.error}</small>}
-              {job.status === 'completed' && (
-                <small>
-                  Обработано {fmt(job.processed_count)}, сигналов {fmt(job.findings_count)}, время{' '}
-                  {job.duration?.toFixed(1)} с.
-                </small>
-              )}
+              <button className="btn btn-danger btn-sm" onClick={removeProject}>
+                <Trash2 size={13} /> Удалить
+              </button>
             </div>
-          )}
-        </section>
-      </div>
 
-      <details className="history-disclosure">
-        <summary>
-          История запусков <span>{runs?.length || 0} записей</span>
-        </summary>
-        <RunsTable runs={runs} />
-      </details>
-    </>
-  )
-}
-
-function ResultsPage({
-  page,
-  items,
-  allItems,
-  reviewQueue,
-  activeReview,
-  currentReview,
-  setCurrentReview,
-  reviewMode,
-  setReviewMode,
-  controlMeta,
-  onResampleControl,
-  resultsPage,
-  setResultsPage,
-  query,
-  setQuery,
-  filter,
-  setFilter,
-  classFilter,
-  setClassFilter,
-  detectorFilter,
-  setDetectorFilter,
-  riskFilter,
-  setRiskFilter,
-  onOpenReview,
-  onZoom,
-  onReview,
-}: any) {
-  const [rejecting, setRejecting] = useState(false)
-  const [why, setWhy] = useState('')
-  const [comment, setComment] = useState('')
-  const [sortBy, setSortBy] = useState<'risk' | 'file_name' | 'class_name' | 'status'>('risk')
-  const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc')
-
-  const toggleSort = (col: 'risk' | 'file_name' | 'class_name' | 'status') => {
-    if (sortBy === col) {
-      setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))
-    } else {
-      setSortBy(col)
-      setSortDir(col === 'risk' ? 'desc' : 'asc')
-    }
-    setResultsPage(0)
-  }
-
-  useEffect(() => {
-    setRejecting(false)
-    setWhy('')
-    setComment('')
-  }, [activeReview?.id])
-
-  // Keyboard shortcuts on Review page
-  useEffect(() => {
-    if (page !== 'review' || !activeReview) return
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-      if (e.key === '1' && !rejecting) {
-        e.preventDefault()
-        onReview(activeReview, 'confirmed')
-      } else if (e.key === '2' && !rejecting) {
-        e.preventDefault()
-        setRejecting(true)
-      } else if (e.key === '3' && !rejecting) {
-        e.preventDefault()
-        onReview(activeReview, 'deferred')
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        setCurrentReview((currentReview + 1) % Math.max(1, reviewQueue.length))
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        setCurrentReview(
-          (currentReview - 1 + Math.max(1, reviewQueue.length)) % Math.max(1, reviewQueue.length)
-        )
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [page, activeReview, rejecting, currentReview, reviewQueue.length, onReview, setCurrentReview])
-
-  const sortedItems = useMemo(() => {
-    const arr = [...items]
-    const mult = sortDir === 'desc' ? -1 : 1
-    arr.sort((a: Item, b: Item) => {
-      if (sortBy === 'risk') {
-        return ((a.risk ?? -1) - (b.risk ?? -1)) * mult
-      }
-      if (sortBy === 'file_name') {
-        return a.file_name.localeCompare(b.file_name, 'ru') * mult
-      }
-      if (sortBy === 'class_name') {
-        return a.class_name.localeCompare(b.class_name, 'ru') * mult
-      }
-      const sa = a.review_status || a.validation_status || ''
-      const sb = b.review_status || b.validation_status || ''
-      return sa.localeCompare(sb, 'ru') * mult
-    })
-    return arr
-  }, [items, sortBy, sortDir])
-
-  const pageSize = 50
-  const totalPages = Math.max(1, Math.ceil(sortedItems.length / pageSize))
-  const safePage = Math.min(resultsPage, totalPages - 1)
-  const pageItems = sortedItems.slice(safePage * pageSize, (safePage + 1) * pageSize)
-
-  const filterLabelMap: Record<string, string> = {
-    pending: 'Ждут проверки',
-    confirmed: 'Подтверждены',
-    rejected: 'Отклонены',
-    corrupt: 'Не читаются',
-  }
-  const riskLabelMap: Record<string, string> = {
-    high: 'Высокий (≥75%)',
-    medium: 'Средний (45–74%)',
-    low: 'Низкий (<45%)',
-  }
-  const activeChips: { key: string; label: string; clear: () => void }[] = []
-  if (query.trim()) {
-    activeChips.push({ key: 'q', label: `Поиск: «${query.trim()}»`, clear: () => setQuery('') })
-  }
-  if (filter !== 'all') {
-    activeChips.push({
-      key: 'f',
-      label: `Статус: ${filterLabelMap[filter] || filter}`,
-      clear: () => setFilter('all'),
-    })
-  }
-  if (classFilter !== 'all') {
-    activeChips.push({
-      key: 'c',
-      label: `Класс: ${classFilter}`,
-      clear: () => setClassFilter('all'),
-    })
-  }
-  if (detectorFilter !== 'all') {
-    activeChips.push({
-      key: 'd',
-      label: `Метод: ${detectorName(detectorFilter)}`,
-      clear: () => setDetectorFilter('all'),
-    })
-  }
-  if (riskFilter !== 'all') {
-    activeChips.push({
-      key: 'r',
-      label: `Приоритет: ${riskLabelMap[riskFilter] || riskFilter}`,
-      clear: () => setRiskFilter('all'),
-    })
-  }
-
-  const clearAllFilters = () => {
-    setQuery('')
-    setFilter('all')
-    setClassFilter('all')
-    setDetectorFilter('all')
-    setRiskFilter('all')
-  }
-
-  return (
-    <>
-      {page === 'review' && (
-        <div className="mode-tabs">
-          <button
-            className={reviewMode === 'candidates' ? 'mode-tab active' : 'mode-tab'}
-            onClick={() => setReviewMode('candidates')}
-          >
-            Очередь кандидатов ({fmt(items.filter((i: Item) => i.review_status === 'pending').length)})
-          </button>
-          <button
-            className={reviewMode === 'control' ? 'mode-tab active' : 'mode-tab'}
-            onClick={() => setReviewMode('control')}
-          >
-            Контрольная выборка чистых ({fmt(controlMeta.total_unflagged)} всего)
-          </button>
-          {reviewMode === 'control' && (
-            <button className="button secondary compact" onClick={onResampleControl}>
-              <RefreshCw size={13} />
-              Новая случайная выборка
-            </button>
-          )}
+            <div className="modal-footer">
+              <button className="btn btn-ghost" onClick={() => setParamsModal(false)}>
+                Закрыть
+              </button>
+              <button
+                className="btn btn-primary"
+                disabled={isRunning || !detectors.length || !datasetPath.trim()}
+                onClick={() => {
+                  setParamsModal(false)
+                  runOneClickCheck()
+                }}
+              >
+                <Play size={13} /> Применить и проверить
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      <section className="panel result-panel">
-        {page === 'results' && (
-          <div className="result-toolbar">
-            <div className="search-box">
-              <Search size={17} />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Найти файл, класс или предполагаемую метку"
-              />
-            </div>
-            <select
-              aria-label="Статус проверки"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            >
-              <option value="all">Все сигналы</option>
-              <option value="pending">Ждут проверки</option>
-              <option value="confirmed">Подтверждены</option>
-              <option value="rejected">Отклонены</option>
-              <option value="corrupt">Не читаются</option>
-            </select>
-            <details className="filter-disclosure">
-              <summary>
-                <SlidersHorizontal size={15} />
-                Фильтры
-              </summary>
-              <div className="filter-popover">
-                <label>
-                  Класс
-                  <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)}>
-                    <option value="all">Все классы</option>
-                    {Array.from(new Set<string>(allItems.map((i: Item) => i.class_name)))
-                      .sort()
-                      .map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label>
-                  Метод
-                  <select
-                    value={detectorFilter}
-                    onChange={(e) => setDetectorFilter(e.target.value)}
-                  >
-                    <option value="all">Все методы</option>
-                    {Array.from(
-                      new Set<string>(allItems.flatMap((i: Item) => i.detectors?.split(',') || []))
-                    )
-                      .filter(Boolean)
-                      .map((d) => (
-                        <option key={d} value={d}>
-                          {detectorName(d)}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label>
-                  Приоритет
-                  <select value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)}>
-                    <option value="all">Любой</option>
-                    <option value="high">Высокий (от 75%)</option>
-                    <option value="medium">Средний (45–74%)</option>
-                    <option value="low">Низкий (до 44%)</option>
-                  </select>
-                </label>
-              </div>
-            </details>
-            <span className="result-count">{fmt(items.length)} объектов</span>
-          </div>
-        )}
-
-        {page === 'results' && activeChips.length > 0 && (
-          <div className="active-chips">
-            {activeChips.map((chip) => (
-              <button key={chip.key} className="filter-chip" onClick={chip.clear}>
-                <span>{chip.label}</span>
-                <X size={12} />
-              </button>
-            ))}
-            <button className="clear-chips" onClick={clearAllFilters}>
-              Сбросить всё
-            </button>
-          </div>
-        )}
-
-        {page === 'results' ? (
-          <>
-            <div className="table-scroll">
-              <table className="result-table">
-                <thead>
-                  <tr>
-                    <th className="sortable" onClick={() => toggleSort('file_name')}>
-                      ИЗОБРАЖЕНИЕ
-                      {sortBy === 'file_name' && (
-                        <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                      )}
-                    </th>
-                    <th className="sortable" onClick={() => toggleSort('class_name')}>
-                      МЕТКА / ПРОГНОЗ
-                      {sortBy === 'class_name' && (
-                        <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                      )}
-                    </th>
-                    <th>ПОЧЕМУ ОТМЕЧЕНО</th>
-                    <th>МЕТОД</th>
-                    <th className="sortable" onClick={() => toggleSort('risk')}>
-                      ПРИОРИТЕТ
-                      {sortBy === 'risk' && (
-                        <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                      )}
-                    </th>
-                    <th className="sortable" onClick={() => toggleSort('status')}>
-                      СТАТУС
-                      {sortBy === 'status' && (
-                        <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                      )}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pageItems.map((i: Item) => (
-                    <tr
-                      key={i.id}
-                      className="clickable-row"
-                      onClick={() => onOpenReview(i)}
-                      title="Нажмите, чтобы открыть в режиме проверки"
-                    >
-                      <td>
-                        <div className="file-cell">
-                          {i.validation_status === 'corrupt' ? (
-                            <div className="corrupt-thumb" title="Файл не удалось декодировать">
-                              <AlertTriangle size={17} />
-                            </div>
-                          ) : (
-                            <img src={`${API}/images/${i.id}/preview`} loading="lazy" alt="" />
-                          )}
-                          <div>
-                            <b>{i.file_name}</b>
-                            <small title={i.file_path}>{i.file_path}</small>
-                          </div>
-                        </div>
-                      </td>
-                      <td>
-                        <div className="class-cell">
-                          <b>{i.class_name}</b>
-                          {i.predicted_label && i.predicted_label !== i.class_name && (
-                            <span className="alt-class-pill">
-                              → {i.predicted_label}{' '}
-                              {i.predicted_prob != null
-                                ? `${Math.round(i.predicted_prob * 100)}%`
-                                : ''}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="reason-cell">
-                        {i.reasons_list && i.reasons_list.length
-                          ? i.reasons_list.join('; ')
-                          : i.reasons || validationText(i.validation_status)}
-                      </td>
-                      <td>
-                        <span className="method-pill">{formatDetectors(i.detectors)}</span>
-                      </td>
-                      <td>
-                        <Risk value={i.risk} />
-                      </td>
-                      <td>
-                        <Status value={i.review_status || i.validation_status} />
-                      </td>
-                    </tr>
-                  ))}
-                  {!pageItems.length && (
-                    <tr>
-                      <td colSpan={6} className="empty-cell">
-                        Нет объектов по выбранным условиям.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {totalPages > 1 && (
-              <div className="pager">
-                <button
-                  className="button secondary compact"
-                  disabled={safePage === 0}
-                  onClick={() => setResultsPage(safePage - 1)}
-                >
-                  <ArrowLeft size={14} />
-                  Назад
-                </button>
-                <span>
-                  Страница {safePage + 1} из {totalPages}
-                </span>
-                <button
-                  className="button secondary compact"
-                  disabled={safePage >= totalPages - 1}
-                  onClick={() => setResultsPage(safePage + 1)}
-                >
-                  Вперёд
-                  <ArrowRight size={14} />
-                </button>
-              </div>
-            )}
-            <p className="result-footnote">
-              Нажмите на любую строку, чтобы открыть изображение в режиме проверки. Приоритет
-              объединяет сработавшие методы без сокрытия их отдельных причин.
-            </p>
-          </>
-        ) : (
-          <div className="review-layout">
-            {activeReview ? (
-              <>
-                <div
-                  className="review-image"
-                  onClick={() => activeReview.validation_status !== 'corrupt' && onZoom(activeReview)}
-                >
-                  {activeReview.validation_status === 'corrupt' ? (
-                    <div className="corrupt-preview">
-                      <AlertTriangle size={34} />
-                      <span>Файл повреждён или не декодируется как изображение</span>
-                    </div>
-                  ) : (
-                    <>
-                      <img
-                        key={activeReview.id}
-                        src={`${API}/images/${activeReview.id}/preview`}
-                        alt={activeReview.file_name}
-                      />
-                      <span className="zoom-hint">
-                        <ZoomIn size={14} /> Нажмите для увеличения
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                <div className="review-detail" key={activeReview.id}>
-                  <div className="review-step">
-                    {reviewMode === 'control' ? 'КОНТРОЛЬНЫЙ ПРИМЕР' : 'НАХОДКА'}{' '}
-                    {Math.min(currentReview + 1, reviewQueue.length)} / {reviewQueue.length}
-                  </div>
-                  <h2>{activeReview.file_name}</h2>
-                  <div className="review-path">
-                    {activeReview.file_path} · {activeReview.width || '?'}×
-                    {activeReview.height || '?'} · {fmtSize(activeReview.size)}
-                  </div>
-
-                  <div className="label-compare">
-                    <div>
-                      <span>Метка в датасете</span>
-                      <b>
-                        {activeReview.class_name}
-                        {activeReview.given_prob != null &&
-                          ` (${Math.round(activeReview.given_prob * 100)}%)`}
-                      </b>
-                    </div>
-                    <ArrowRight className="compare-arrow" size={16} />
-                    <div
-                      className={
-                        activeReview.predicted_label &&
-                        activeReview.predicted_label !== activeReview.class_name
-                          ? 'compare-pred'
-                          : ''
-                      }
-                    >
-                      <span>Прогноз модели (OOF)</span>
-                      <b>
-                        {activeReview.predicted_label
-                          ? `${activeReview.predicted_label} (${Math.round((activeReview.predicted_prob || 0) * 100)}%)`
-                          : 'Совпадает / нет прогноза'}
-                      </b>
-                    </div>
-                  </div>
-
-                  <div className="review-meta-row">
-                    <span>
-                      Приоритет: <Risk value={activeReview.risk} />
-                    </span>
-                    <span>
-                      Статус: <Status value={activeReview.review_status || activeReview.validation_status} />
-                    </span>
-                  </div>
-
-                  {activeReview.detections_detail && activeReview.detections_detail.length > 0 ? (
-                    <div className="detector-breakdown">
-                      {activeReview.detections_detail.map((det: DetectorDetail, idx: number) => (
-                        <div className="det-signal" key={`${det.detector_name}-${idx}`}>
-                          <div className="det-signal-head">
-                            <span>{detectorName(det.detector_name)}</span>
-                            <span>{Math.round((det.score || 0) * 100)}%</span>
-                          </div>
-                          <div>{det.reason}</div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="review-reason">
-                      <AlertTriangle size={16} />
-                      <span>
-                        {activeReview.reasons_list && activeReview.reasons_list.length
-                          ? activeReview.reasons_list.join('; ')
-                          : reviewMode === 'control'
-                            ? 'Объект не отмечен детектором — проверьте, верна ли исходная метка (контроль пропусков).'
-                            : activeReview.reasons || validationText(activeReview.validation_status)}
-                      </span>
-                    </div>
-                  )}
-
-                  {!rejecting ? (
-                    <>
-                      <div className="decision-cards">
-                        <button
-                          className="decision-card decision-yes"
-                          onClick={() => onReview(activeReview, 'confirmed')}
-                        >
-                          <Check size={18} />
-                          <span>
-                            <b>На изображении есть проблема</b>
-                            <small>Подтвердить ошибку метки, аномалию или дубликат</small>
-                          </span>
-                          <kbd>1</kbd>
-                        </button>
-                        <button
-                          className="decision-card decision-no"
-                          onClick={() => setRejecting(true)}
-                        >
-                          <X size={18} />
-                          <span>
-                            <b>Изображение в порядке</b>
-                            <small>Отклонить сигнал алгоритма и указать причину</small>
-                          </span>
-                          <kbd>2</kbd>
-                        </button>
-                      </div>
-                      <button
-                        className="defer-action"
-                        onClick={() => onReview(activeReview, 'deferred')}
-                      >
-                        <Clock3 size={15} />
-                        Отложить и перейти дальше
-                        <kbd>3</kbd>
-                      </button>
-                    </>
-                  ) : (
-                    <div className="reject-reason-box">
-                      <b>Почему сигнал неверный?</b>
-                      <p>Укажите причину, чтобы отличать ложные срабатывания от верных находок.</p>
-                      <select autoFocus value={why} onChange={(e) => setWhy(e.target.value)}>
-                        <option value="">Выберите причину</option>
-                        <option value="Метка соответствует изображению">
-                          Метка соответствует изображению
-                        </option>
-                        <option value="Редкий, но допустимый пример">
-                          Редкий, но допустимый пример
-                        </option>
-                        <option value="Изображение корректное">Изображение корректное</option>
-                        <option value="Причина метода не относится к проблеме">
-                          Причина метода не относится к проблеме
-                        </option>
-                        <option value="Другая причина">Другая причина</option>
-                      </select>
-                      {why === 'Другая причина' && (
-                        <textarea
-                          value={comment}
-                          onChange={(e) => setComment(e.target.value)}
-                          placeholder="Коротко опишите причину"
-                          rows={2}
-                        />
-                      )}
-                      <div className="reject-actions">
-                        <button className="button secondary" onClick={() => setRejecting(false)}>
-                          Назад
-                        </button>
-                        <button
-                          className="button primary"
-                          disabled={!why || (why === 'Другая причина' && !comment.trim())}
-                          onClick={() => onReview(activeReview, 'rejected', why, comment)}
-                        >
-                          <Check size={16} />
-                          Сохранить решение
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="review-nav-row">
-                    <button
-                      className="next-review"
-                      onClick={() =>
-                        setCurrentReview(
-                          (currentReview - 1 + Math.max(1, reviewQueue.length)) %
-                            Math.max(1, reviewQueue.length)
-                        )
-                      }
-                    >
-                      <ArrowLeft size={15} /> Предыдущая <kbd>←</kbd>
-                    </button>
-                    <button
-                      className="next-review"
-                      onClick={() =>
-                        setCurrentReview((currentReview + 1) % Math.max(1, reviewQueue.length))
-                      }
-                    >
-                      <kbd>→</kbd> Следующая <ArrowRight size={15} />
-                    </button>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="review-empty">
-                <CheckCheck size={28} />
-                <h2>
-                  {reviewMode === 'control'
-                    ? 'Нет неотмеченных файлов для контроля'
-                    : 'Очередь проверена'}
-                </h2>
-                <p>
-                  {reviewMode === 'control'
-                    ? 'Запустите сканирование и анализ, чтобы сформировать контрольную выборку.'
-                    : 'Новых непроверенных находок нет. Можно проверить контрольную выборку или перейти к отчётам.'}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      {page === 'review' && (
-        <p className="result-footnote">
-          Ваше решение хранится отдельно от оценок алгоритма. Горячие клавиши: 1 — подтвердить, 2 —
-          отклонить, 3 — отложить, ←/→ — навигация.
-        </p>
+      {/* ==================== TOAST ==================== */}
+      {(message || error) && (
+        <div className={`toast ${error ? 'err' : ''}`}>
+          <span>{error || message}</span>
+          <button
+            onClick={() => {
+              setMessage('')
+              setError('')
+            }}
+          >
+            <X size={14} />
+          </button>
+        </div>
       )}
-    </>
-  )
-}
-
-function Risk({ value }: { value: number | null | undefined }) {
-  const v = value == null ? null : Math.round(value * 100)
-  return v == null ? (
-    <span className="risk-none">—</span>
-  ) : (
-    <span className={`risk ${v >= 75 ? 'risk-high' : v >= 45 ? 'risk-mid' : 'risk-low'}`}>
-      <i style={{ width: `${v}%` }} />
-      <span>{v}%</span>
-    </span>
-  )
-}
-
-function validationText(v: string) {
-  return v === 'corrupt'
-    ? 'Файл повреждён или не декодируется'
-    : v === 'duplicate'
-      ? 'Найдено полное совпадение файла (SHA-256)'
-      : '—'
-}
-
-function ReportsPage({ summary: s, runs, onDownload }: any) {
-  return (
-    <>
-      <div className="report-banner">
-        <div>
-          <div className="eyebrow">СВОДКА ПРОЕКТА</div>
-          <h2>Результаты анализа и выборочного аудита</h2>
-          <p>
-            Экспортируйте таблицу результатов в CSV или PDF-сводку для пояснительной записки и
-            отчётности.
-          </p>
-        </div>
-        <div className="report-buttons">
-          <button className="button secondary" onClick={() => onDownload('report.csv')}>
-            <ArrowDownToLine size={15} />
-            CSV
-          </button>
-          <button className="button primary" onClick={() => onDownload('report.pdf')}>
-            <FileBarChart size={15} />
-            PDF
-          </button>
-        </div>
-      </div>
-
-      <div className="metric-grid small-grid">
-        {[
-          { label: 'ИЗОБРАЖЕНИЯ', value: s?.images?.total, tone: '' },
-          {
-            label: 'НАЙДЕНО СИГНАЛОВ',
-            value: s?.findings,
-            tone: s?.findings ? 'metric-warn' : '',
-          },
-          {
-            label: 'ПОДТВЕРЖДЕНО',
-            value: s?.reviews?.confirmed,
-            tone: s?.reviews?.confirmed ? 'metric-ok' : '',
-          },
-          { label: 'ОТКЛОНЕНО', value: s?.reviews?.rejected, tone: '' },
-        ].map((x) => (
-          <div className={`metric ${x.tone}`} key={x.label}>
-            <div className="metric-top">
-              <span>{x.label}</span>
-            </div>
-            <strong>{fmt(x.value)}</strong>
-          </div>
-        ))}
-      </div>
-
-      <section className="panel last-run">
-        <PanelTitle title="История анализов" note="Сохранённые запуски и их конфигурация" />
-        <RunsTable runs={runs} />
-      </section>
-
-      <section className="panel export-panel">
-        <PanelTitle title="Очищенная копия датасета" note="Исходная папка не изменяется" />
-        <p>
-          Экспорт создаёт ZIP-архив с исходными файлами и манифестом решений{' '}
-          <code>setlens_export.json</code>. Исключаются только файлы, чьё последнее решение —
-          «Подтверждено».
-        </p>
-        <div className="export-meta">
-          <span>
-            Будет исключено файлов: <b>{fmt(s?.reviews?.confirmed || 0)}</b> из{' '}
-            <b>{fmt(s?.images?.total || 0)}</b>
-          </span>
-        </div>
-        <div>
-          <button className="button secondary" onClick={() => onDownload('export.zip')}>
-            <ArrowDownToLine size={15} />
-            Сохранить копию без подтверждённых проблем
-          </button>
-        </div>
-      </section>
-    </>
-  )
-}
-
-function ModulesPage({ modules }: any) {
-  return (
-    <section className="panel modules-panel">
-      <PanelTitle title="Реестр методов" note="Доступность, версия и область применимости" />
-      {modules.map((m: any) => (
-        <div className="module-row" key={m.id}>
-          <div className="module-symbol">
-            <Layers3 size={18} />
-          </div>
-          <div className="module-desc">
-            <div>
-              <b>{m.name}</b>
-              <small>v{m.version}</small>
-            </div>
-            <p>{m.description}</p>
-            {m.limitations && <em>{m.limitations}</em>}
-          </div>
-          <Status value={m.state} />
-        </div>
-      ))}
-    </section>
-  )
-}
-
-function SettingsPage({
-  project,
-  setProject,
-  datasetPath,
-  setDatasetPath,
-  onPickFolder,
-  onSave,
-  onDelete,
-  health,
-}: any) {
-  return (
-    <div className="settings-grid">
-      <section className="panel">
-        <PanelTitle title="Рабочий проект" note="Локальная конфигурация" />
-        <label>
-          Название
-          <input
-            value={project.name}
-            onChange={(e) => setProject({ ...project, name: e.target.value })}
-          />
-        </label>
-        <label>
-          Путь к датасету
-          <div className="modal-path-row">
-            <input
-              value={datasetPath}
-              onChange={(e) => setDatasetPath(e.target.value)}
-              placeholder="D:\datasets\my-images"
-            />
-            {onPickFolder && (
-              <button className="button secondary compact" onClick={onPickFolder}>
-                Обзор…
-              </button>
-            )}
-          </div>
-        </label>
-        <div className="support-line">
-          Хранилище SQLite и кэш эмбеддингов: <code>{health?.data_dir || '.setlens'}</code>
-        </div>
-        <button className="button primary" onClick={onSave}>
-          Сохранить настройки
-        </button>
-      </section>
-
-      <section className="panel privacy-panel">
-        <PanelTitle title="Обработка данных" note="Локальный режим" />
-        <div className="privacy-row">
-          <ShieldAlert size={18} />
-          <div>
-            <b>Без облачной передачи</b>
-            <small>Изображения, эмбеддинги и результаты обрабатываются только на этом ПК.</small>
-          </div>
-        </div>
-        <div className="privacy-row">
-          <Database size={18} />
-          <div>
-            <b>Оригиналы не меняются</b>
-            <small>Сканирование работает в режиме чтения; очищенная копия создаётся отдельно.</small>
-          </div>
-        </div>
-        <div className="privacy-row">
-          <Activity size={18} />
-          <div>
-            <b>Ошибки отдельных файлов изолированы</b>
-            <small>Повреждённые файлы фиксируются в журнале, анализ остальных продолжается.</small>
-          </div>
-        </div>
-        <div className="delete-project">
-          <div>
-            <b>Удалить проект</b>
-            <small>Удалятся служебные результаты проекта. Файлы датасета останутся на месте.</small>
-          </div>
-          <button className="button danger-outline" onClick={onDelete}>
-            <Trash2 size={15} />
-            Удалить
-          </button>
-        </div>
-      </section>
     </div>
   )
 }

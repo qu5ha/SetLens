@@ -89,13 +89,13 @@ def main() -> None:
 
     bridge = DesktopApi(base_url)
     window = webview.create_window(
-        title="SetLens — Аудит датасетов компьютерного зрения",
+        title="SetLens — Студия аудита датасетов",
         url=base_url,
         js_api=bridge,
-        width=1360,
-        height=860,
-        min_size=(1024, 680),
-        background_color="#F1F2EF",
+        width=1400,
+        height=880,
+        min_size=(1060, 680),
+        background_color="#0B0C0E",
     )
     bridge.attach(window)
     try:

@@ -43,7 +43,7 @@ from backend.features import (
     is_onnx_available,
 )
 
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.3.0"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_ROOT = bundle_root()
 DIST_DIR = BUNDLE_ROOT / "dist"

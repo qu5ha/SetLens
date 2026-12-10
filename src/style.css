@@ -1,70 +1,61 @@
-/* SetLens Technical Workbench — Design Tokens, Reset & Subtle Motion */
+/* SetLens v0.3 — Pro Darkroom Studio Design Tokens & Motion */
 :root {
   --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
 
-  /* Neutral Surfaces */
-  --canvas: #f3f5f7;
-  --canvas-subtle: #ebeff3;
-  --surface: #ffffff;
-  --surface-hover: #f8fafc;
-  --surface-muted: #f5f7f9;
-  --border: #dfe4ea;
-  --border-strong: #c9d2dc;
+  /* Monochrome Neutral Surface Ladder (Capture One / Linear / Eagle) */
+  --bg-floor: #0b0c0e;
+  --bg-rail: #111317;
+  --bg-bar: #13151a;
+  --bg-surface: #181b21;
+  --bg-elevated: #1f232b;
+  --bg-hover: #252a34;
 
-  /* Carbon Slate Navigation */
-  --nav-bg: #172027;
-  --nav-surface: #202c35;
-  --nav-hover: #26343f;
-  --nav-active: #273948;
-  --nav-border: #2a3742;
-  --nav-text: #aebbc6;
-  --nav-text-bright: #f2f6f9;
-  --nav-muted: #768794;
+  /* 1px Structural Hairlines */
+  --line: #232730;
+  --line-strong: #343a47;
 
-  /* Ink */
-  --ink: #1b252e;
-  --ink-secondary: #4c5b68;
-  --ink-muted: #748390;
+  /* Text Hierarchy */
+  --ink: #f1f4f9;
+  --ink-2: #a5afbe;
+  --ink-3: #687385;
 
-  /* Precision Accents */
-  --accent: #2c648c;
-  --accent-hover: #225173;
-  --accent-soft: #eaf2f8;
-  --accent-border: #bdd6ea;
+  /* Single Precision Accent */
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-line: rgba(59, 130, 246, 0.42);
 
-  /* Semantic Status */
-  --ok: #267354;
-  --ok-soft: #eaf6f0;
-  --ok-border: #c1e3d3;
+  /* Strict Data Signals */
+  --ok: #22c55e;
+  --ok-soft: rgba(34, 197, 94, 0.13);
+  --ok-line: rgba(34, 197, 94, 0.36);
 
-  --warn: #b0681f;
-  --warn-soft: #fdf5ea;
-  --warn-border: #efd8b6;
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --warn-line: rgba(245, 158, 11, 0.38);
 
-  --danger: #b8423a;
-  --danger-soft: #fdf0ef;
-  --danger-border: #f0cbc7;
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.15);
+  --danger-line: rgba(239, 68, 68, 0.42);
 
-  /* Geometry & Elevation */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10);
-  --shadow-lg: 0 20px 52px rgba(15, 23, 42, 0.24);
+  /* Geometry */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.55);
 
   /* Timing */
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --t-fast: 140ms;
-  --t-med: 220ms;
+  --t-fast: 130ms;
+  --t-med: 200ms;
 
+  color-scheme: dark;
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 13px;
   color: var(--ink);
-  background: var(--canvas);
+  background: var(--bg-floor);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -77,14 +68,14 @@
 html, body, #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+  background: var(--bg-floor);
+  color: var(--ink);
 }
 
 body {
-  background: var(--canvas);
-  color: var(--ink);
-  min-width: 960px;
-  line-height: 1.45;
-  overflow-x: hidden;
+  min-width: 1020px;
+  line-height: 1.42;
 }
 
 button, input, select, textarea {
@@ -98,90 +89,49 @@ button {
   background: none;
 }
 
-:where(button, a, summary, input, select, textarea):focus-visible {
+:where(button, a, input, select, textarea):focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
-/* Custom sleek scrollbars for desktop feel */
+/* Dark studio scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #c5cfd8;
+  background: #2b303b;
   border-radius: 99px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #9fb0be;
+  background: #404756;
 }
 
-/* Subtle, purposeful micro-animations */
-@keyframes pageEnter {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes cardFade {
-  from {
-    opacity: 0;
-    transform: scale(0.992);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes modalPop {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes backdropFade {
+@keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
-@keyframes toastIn {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes popIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.975); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
 
-@keyframes pulseRing {
-  0% { box-shadow: 0 0 0 0 rgba(59, 179, 126, 0.48); }
-  70% { box-shadow: 0 0 0 6px rgba(59, 179, 126, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(59, 179, 126, 0); }
-}
-
-@keyframes progressShimmer {
+@keyframes shimmer {
   0% { background-position: 0 0; }
-  100% { background-position: 36px 0; }
+  100% { background-position: 32px 0; }
 }
 
 .spin {
@@ -193,6 +143,5 @@ button {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 }
