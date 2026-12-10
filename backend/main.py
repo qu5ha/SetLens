@@ -323,56 +323,87 @@ def get_project(pid: str) -> dict:
     return p[0]
 
 
+def _parse_csv_manifest(
+    manifest: Path, dataset_root: Path
+) -> tuple[list[tuple[Path, str, str]], list[dict[str, str]]]:
+    base_dir = manifest.parent.resolve()
+    root_resolved = dataset_root.resolve()
+    manifest_label = manifest.relative_to(dataset_root).as_posix()
+    issues: list[dict[str, str]] = []
+    entries: list[tuple[Path, str, str]] = []
+    seen_rel: set[str] = set()
+
+    with manifest.open("r", encoding="utf-8-sig", newline="") as stream:
+        sample = stream.read(4096)
+        stream.seek(0)
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+        except csv.Error:
+            dialect = csv.excel
+        reader = csv.DictReader(stream, dialect=dialect)
+        fields = {str(name).strip().lower(): name for name in (reader.fieldnames or [])}
+        path_key = next((fields[k] for k in ("image_path", "filepath", "path", "file_path") if k in fields), None)
+        label_key = next((fields[k] for k in ("label", "class", "class_name", "category") if k in fields), None)
+        if not path_key or not label_key:
+            raise HTTPException(400, f"В {manifest_label} ожидаются столбцы image_path и label")
+        for line, row in enumerate(reader, start=2):
+            rel = str(row.get(path_key, "")).strip()
+            cls = str(row.get(label_key, "")).strip()
+            if not rel or not cls:
+                issues.append({"issue_type": "csv_row", "item_path": f"{manifest_label}:{line}", "detail": "Пустой путь или метка класса"})
+                continue
+            candidate = (base_dir / rel).resolve()
+            if not candidate.is_relative_to(base_dir) or not candidate.is_relative_to(root_resolved):
+                raise HTTPException(400, f"Путь за пределами датасета в {manifest_label}, строка {line}")
+            norm_rel = candidate.relative_to(root_resolved).as_posix()
+            if norm_rel in seen_rel:
+                issues.append({"issue_type": "csv_duplicate", "item_path": norm_rel, "detail": f"Повторяющаяся запись в {manifest_label} (строка {line})"})
+                continue
+            seen_rel.add(norm_rel)
+            if not candidate.is_file():
+                entries.append((candidate, norm_rel, cls))
+                issues.append({"issue_type": "missing_file", "item_path": norm_rel, "detail": f"Файл из {manifest_label} не найден на диске"})
+                continue
+            if candidate.suffix.lower() not in IMAGE_EXTS:
+                issues.append({"issue_type": "unsupported_format", "item_path": norm_rel, "detail": f"Неподдерживаемый формат ({candidate.suffix or 'без расширения'})"})
+                continue
+            entries.append((candidate, norm_rel, cls))
+    return entries, issues
+
+
 def discover_images_detailed(dataset: Path) -> tuple[list[tuple[Path, str, str]], list[dict[str, str]]]:
     if not dataset.exists() or not dataset.is_dir():
         raise HTTPException(400, "Укажите существующую папку датасета")
 
-    issues: list[dict[str, str]] = []
+    root_resolved = dataset.resolve()
     manifest = dataset / "labels.csv"
     if manifest.is_file():
-        with manifest.open("r", encoding="utf-8-sig", newline="") as stream:
-            sample = stream.read(4096)
-            stream.seek(0)
-            try:
-                dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
-            except csv.Error:
-                dialect = csv.excel
-            reader = csv.DictReader(stream, dialect=dialect)
-            fields = {str(name).strip().lower(): name for name in (reader.fieldnames or [])}
-            path_key = next((fields[k] for k in ("image_path", "filepath", "path", "file_path") if k in fields), None)
-            label_key = next((fields[k] for k in ("label", "class", "class_name", "category") if k in fields), None)
-            if not path_key or not label_key:
-                raise HTTPException(400, "В labels.csv ожидаются столбцы image_path и label")
-            entries: list[tuple[Path, str, str]] = []
-            seen_rel: set[str] = set()
-            for line, row in enumerate(reader, start=2):
-                rel = str(row.get(path_key, "")).strip()
-                cls = str(row.get(label_key, "")).strip()
-                if not rel or not cls:
-                    issues.append({"issue_type": "csv_row", "item_path": f"labels.csv:{line}", "detail": "Пустой путь или метка класса"})
-                    continue
-                candidate = (dataset / rel).resolve()
-                if not candidate.is_relative_to(dataset.resolve()):
-                    raise HTTPException(400, f"Путь за пределами датасета в labels.csv, строка {line}")
-                norm_rel = Path(rel).as_posix()
-                if norm_rel in seen_rel:
-                    issues.append({"issue_type": "csv_duplicate", "item_path": norm_rel, "detail": f"Повторяющаяся запись в labels.csv (строка {line})"})
-                    continue
-                seen_rel.add(norm_rel)
-                if not candidate.is_file():
-                    entries.append((candidate, norm_rel, cls))
-                    issues.append({"issue_type": "missing_file", "item_path": norm_rel, "detail": "Файл из labels.csv не найден на диске"})
-                    continue
-                if candidate.suffix.lower() not in IMAGE_EXTS:
-                    issues.append({"issue_type": "unsupported_format", "item_path": norm_rel, "detail": f"Неподдерживаемый формат ({candidate.suffix or 'без расширения'})"})
-                    continue
-                entries.append((candidate, candidate.relative_to(dataset).as_posix(), cls))
-            return entries, issues
+        return _parse_csv_manifest(manifest, dataset)
 
-    entries = []
-    # Check for empty class subdirectories
+    entries: list[tuple[Path, str, str]] = []
+    issues: list[dict[str, str]] = []
+
+    # Support composite folders that mix class-folder datasets and nested CSV-manifest datasets
+    nested_manifests = sorted(p for p in dataset.rglob("labels.csv") if p.is_file())
+    csv_managed_dirs: list[Path] = []
+    for nm in nested_manifests:
+        nm_dir = nm.parent.resolve()
+        if any(nm_dir.is_relative_to(parent) for parent in csv_managed_dirs):
+            continue
+        csv_managed_dirs.append(nm_dir)
+        sub_entries, sub_issues = _parse_csv_manifest(nm, dataset)
+        entries.extend(sub_entries)
+        issues.extend(sub_issues)
+
+    def _under_csv_dir(path: Path) -> bool:
+        if not csv_managed_dirs:
+            return False
+        rp = path.resolve()
+        return any(rp.is_relative_to(d) for d in csv_managed_dirs)
+
+    # Check for empty class subdirectories (excluding CSV-managed subtrees)
     for d in sorted(dataset.rglob("*")):
-        if not d.is_dir():
+        if not d.is_dir() or _under_csv_dir(d):
             continue
         rel_d = d.relative_to(dataset).as_posix()
         if d.name.lower() in {"train", "test", "val", "valid", "validation"}:
@@ -382,9 +413,9 @@ def discover_images_detailed(dataset: Path) -> tuple[list[tuple[Path, str, str]]
             issues.append({"issue_type": "empty_class", "item_path": rel_d, "detail": "Пустая папка класса (нет файлов)"})
 
     for f in sorted(dataset.rglob("*")):
-        if not f.is_file():
+        if not f.is_file() or _under_csv_dir(f):
             continue
-        rel = f.relative_to(dataset).as_posix()
+        rel = f.resolve().relative_to(root_resolved).as_posix()
         if f.name.lower() in {"ground_truth.json", "setlens_export.json", "readme.md", "thumbs.db", ".ds_store"}:
             continue
         if f.suffix.lower() not in IMAGE_EXTS:
@@ -1254,17 +1285,20 @@ def export_dataset(pid: str, exclude: str = "confirmed"):
         }
     stream = io.BytesIO()
     included_count = 0
-    manifest_src = root / "labels.csv"
+    manifest_files = sorted(p for p in root.rglob("labels.csv") if p.is_file() and not p.is_symlink())
+    manifest_rels = {p.relative_to(root).as_posix() for p in manifest_files}
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
         for f in root.rglob("*"):
             if f.is_file() and not f.is_symlink():
                 rel = f.relative_to(root).as_posix()
-                if rel == "labels.csv" and manifest_src.is_file():
+                if rel in manifest_rels:
                     continue
                 if rel not in excluded:
                     z.write(f, rel)
                     included_count += 1
-        if manifest_src.is_file():
+        for manifest_src in manifest_files:
+            manifest_rel = manifest_src.relative_to(root).as_posix()
+            base_dir = manifest_src.parent.resolve()
             with manifest_src.open("r", encoding="utf-8-sig", newline="") as mf:
                 sample = mf.read(4096)
                 mf.seek(0)
@@ -1280,11 +1314,14 @@ def export_dataset(pid: str, exclude: str = "confirmed"):
                 writer = csv.DictWriter(out_csv, fieldnames=fieldnames, dialect=dialect)
                 writer.writeheader()
                 for row in reader:
-                    rel_val = Path(str(row.get(path_key, "")).strip()).as_posix() if path_key else ""
-                    if rel_val and rel_val in excluded:
-                        continue
+                    raw_val = str(row.get(path_key, "")).strip() if path_key else ""
+                    if raw_val:
+                        cand = (base_dir / raw_val).resolve()
+                        rel_val = cand.relative_to(root).as_posix() if cand.is_relative_to(root) else Path(raw_val).as_posix()
+                        if rel_val in excluded:
+                            continue
                     writer.writerow(row)
-                z.writestr("labels.csv", out_csv.getvalue().encode("utf-8"))
+                z.writestr(manifest_rel, out_csv.getvalue().encode("utf-8"))
                 included_count += 1
         z.writestr(
             "setlens_export.json",

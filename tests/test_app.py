@@ -157,3 +157,20 @@ def test_csv_manifest_export_cleans_labels_csv(tmp_path, monkeypatch):
             cleaned_csv = zf.read("labels.csv").decode("utf-8")
             assert drop["file_path"] not in cleaned_csv
             assert keep["file_path"] in cleaned_csv
+
+
+def test_mixed_folders_and_nested_csv_manifest(tmp_path):
+    root = tmp_path / "composite"
+    (root / "folder_ds" / "train" / "cats").mkdir(parents=True)
+    Image.new("RGB", (24, 24), (200, 100, 100)).save(root / "folder_ds" / "train" / "cats" / "c1.png")
+
+    csv_sub = root / "csv_ds"
+    (csv_sub / "images").mkdir(parents=True)
+    Image.new("RGB", (24, 24), (100, 100, 200)).save(csv_sub / "images" / "sample_0001.png")
+    (csv_sub / "labels.csv").write_text("image_path,label\nimages/sample_0001.png,dogs\n", encoding="utf-8")
+
+    entries, issues = main.discover_images_detailed(root)
+    classes = {cls for _, _, cls in entries}
+    assert classes == {"cats", "dogs"}, f"Expected real classes without 'images', got {classes}"
+    assert "images" not in classes
+    assert not issues
