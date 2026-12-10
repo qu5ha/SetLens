@@ -1071,6 +1071,14 @@ export default function App() {
               <div className="rail-section">
                 <div className="rail-title">Выборки</div>
                 <button
+                  className={`rail-item ${smartView === 'all' ? 'active' : ''}`}
+                  onClick={() => setSmartView('all')}
+                >
+                  <ImageIcon size={14} />
+                  <span>Все изображения</span>
+                  <b className="rail-badge">{fmt(items.length)}</b>
+                </button>
+                <button
                   className={`rail-item ${smartView === 'flagged' ? 'active' : ''}`}
                   onClick={() => setSmartView('flagged')}
                 >
@@ -1080,6 +1088,28 @@ export default function App() {
                     {fmt(counts.flagged)}
                   </b>
                 </button>
+                <button
+                  className={`rail-item ${smartView === 'integrity' ? 'active' : ''}`}
+                  onClick={() => setSmartView('integrity')}
+                >
+                  <Layers3 size={14} />
+                  <span>Битые и дубли</span>
+                  <b className={`rail-badge ${counts.integrity ? 'warn' : ''}`}>
+                    {fmt(counts.integrity)}
+                  </b>
+                </button>
+                <button
+                  className={`rail-item ${smartView === 'control' ? 'active' : ''}`}
+                  onClick={() => setSmartView('control')}
+                >
+                  <CheckCheck size={14} />
+                  <span>Контроль чистых</span>
+                  <b className="rail-badge">{fmt(controlMeta.total_unflagged)}</b>
+                </button>
+              </div>
+
+              <div className="rail-section">
+                <div className="rail-title">Решения</div>
                 <button
                   className={`rail-item ${smartView === 'pending' ? 'active' : ''}`}
                   onClick={() => setSmartView('pending')}
@@ -1107,30 +1137,6 @@ export default function App() {
                   <X size={14} />
                   <span>Отклонённые</span>
                   <b className="rail-badge">{fmt(counts.rejected)}</b>
-                </button>
-                <button
-                  className={`rail-item ${smartView === 'control' ? 'active' : ''}`}
-                  onClick={() => setSmartView('control')}
-                >
-                  <CheckCheck size={14} />
-                  <span>Контроль чистых</span>
-                  <b className="rail-badge">{fmt(controlMeta.total_unflagged)}</b>
-                </button>
-                <button
-                  className={`rail-item ${smartView === 'integrity' ? 'active' : ''}`}
-                  onClick={() => setSmartView('integrity')}
-                >
-                  <Layers3 size={14} />
-                  <span>Битые и дубли</span>
-                  <b className="rail-badge">{fmt(counts.integrity)}</b>
-                </button>
-                <button
-                  className={`rail-item ${smartView === 'all' ? 'active' : ''}`}
-                  onClick={() => setSmartView('all')}
-                >
-                  <ImageIcon size={14} />
-                  <span>Все изображения</span>
-                  <b className="rail-badge">{fmt(items.length)}</b>
                 </button>
               </div>
 

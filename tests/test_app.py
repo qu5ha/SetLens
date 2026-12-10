@@ -123,3 +123,37 @@ def test_csv_manifest_path_traversal_rejected(tmp_path):
         assert "за пределами датасета" in str(exc.detail)
     else:
         raise AssertionError("manifest path traversal should be rejected")
+
+
+def test_csv_manifest_export_cleans_labels_csv(tmp_path, monkeypatch):
+    root = tmp_path / "csv_ds"
+    img_dir = root / "images"
+    img_dir.mkdir(parents=True)
+    rows_csv = ["image_path,label"]
+    for idx in range(4):
+        p = img_dir / f"s_{idx}.png"
+        Image.new("RGB", (32, 32), (200 if idx < 2 else 30, 80, 120)).save(p)
+        rows_csv.append(f"images/s_{idx}.png,{'cats' if idx < 2 else 'dogs'}")
+    (root / "labels.csv").write_text("\n".join(rows_csv) + "\n", encoding="utf-8")
+
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path / "db")
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "db" / "test.sqlite3")
+
+    with TestClient(main.app) as client:
+        project = client.post("/api/projects", json={"name": "CSV QA", "dataset_path": str(root)}).json()
+        pid = project["id"]
+        assert client.post(f"/api/projects/{pid}/scan").status_code == 200
+        imgs = client.get(f"/api/projects/{pid}/images").json()
+        drop = imgs[0]
+        keep = imgs[1]
+        assert client.post(f"/api/images/{drop['id']}/review", json={"status": "confirmed"}).status_code == 200
+
+        archive = client.get(f"/api/projects/{pid}/export.zip")
+        assert archive.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as zf:
+            names = set(zf.namelist())
+            assert drop["file_path"] not in names
+            assert keep["file_path"] in names
+            cleaned_csv = zf.read("labels.csv").decode("utf-8")
+            assert drop["file_path"] not in cleaned_csv
+            assert keep["file_path"] in cleaned_csv

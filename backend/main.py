@@ -1254,13 +1254,38 @@ def export_dataset(pid: str, exclude: str = "confirmed"):
         }
     stream = io.BytesIO()
     included_count = 0
+    manifest_src = root / "labels.csv"
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
         for f in root.rglob("*"):
             if f.is_file() and not f.is_symlink():
                 rel = f.relative_to(root).as_posix()
+                if rel == "labels.csv" and manifest_src.is_file():
+                    continue
                 if rel not in excluded:
                     z.write(f, rel)
                     included_count += 1
+        if manifest_src.is_file():
+            with manifest_src.open("r", encoding="utf-8-sig", newline="") as mf:
+                sample = mf.read(4096)
+                mf.seek(0)
+                try:
+                    dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+                except csv.Error:
+                    dialect = csv.excel
+                reader = csv.DictReader(mf, dialect=dialect)
+                fieldnames = list(reader.fieldnames or [])
+                fields_map = {str(n).strip().lower(): n for n in fieldnames}
+                path_key = next((fields_map[k] for k in ("image_path", "filepath", "path", "file_path") if k in fields_map), None)
+                out_csv = io.StringIO()
+                writer = csv.DictWriter(out_csv, fieldnames=fieldnames, dialect=dialect)
+                writer.writeheader()
+                for row in reader:
+                    rel_val = Path(str(row.get(path_key, "")).strip()).as_posix() if path_key else ""
+                    if rel_val and rel_val in excluded:
+                        continue
+                    writer.writerow(row)
+                z.writestr("labels.csv", out_csv.getvalue().encode("utf-8"))
+                included_count += 1
         z.writestr(
             "setlens_export.json",
             json.dumps(
