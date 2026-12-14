@@ -174,3 +174,34 @@ def test_mixed_folders_and_nested_csv_manifest(tmp_path):
     assert classes == {"cats", "dogs"}, f"Expected real classes without 'images', got {classes}"
     assert "images" not in classes
     assert not issues
+
+
+def test_rescan_preserves_auditor_reviews(tmp_path, monkeypatch):
+    data = tmp_path / "dataset"
+    make_dataset(data, per_class=5)
+
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path / "db")
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "db" / "test.sqlite3")
+
+    with TestClient(main.app) as client:
+        project = client.post("/api/projects", json={"name": "Persist QA", "dataset_path": str(data)}).json()
+        pid = project["id"]
+        assert client.post(f"/api/projects/{pid}/scan").status_code == 200
+
+        imgs = client.get(f"/api/projects/{pid}/images").json()
+        reviewed_item = imgs[0]
+        assert client.post(
+            f"/api/images/{reviewed_item['id']}/review",
+            json={"status": "confirmed", "comment": "Проверено вручную"},
+        ).status_code == 200
+
+        # Add a new drop-in photo and re-scan (simulating 1-click re-check)
+        Image.new("RGB", (64, 64), (10, 220, 40)).save(data / "train" / "cats" / "new_dropin.png")
+        rescan = client.post(f"/api/projects/{pid}/scan")
+        assert rescan.status_code == 200
+        assert rescan.json()["total"] == 11
+
+        after = {x["file_path"]: x for x in client.get(f"/api/projects/{pid}/images").json()}
+        assert after[reviewed_item["file_path"]]["id"] == reviewed_item["id"]
+        assert after[reviewed_item["file_path"]]["review_status"] == "confirmed"
+        assert "train/cats/new_dropin.png" in after

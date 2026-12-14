@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
@@ -43,7 +43,7 @@ from backend.features import (
     is_onnx_available,
 )
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_ROOT = bundle_root()
 DIST_DIR = BUNDLE_ROOT / "dist"
@@ -62,11 +62,12 @@ DATA_DIR = _default_data_dir()
 DB_PATH = DATA_DIR / "setlens.sqlite3"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 DETECTOR_WEIGHTS = {
+    "integrity": 0.60,
     "label_quality": 0.55,
     "visual_anomaly": 0.30,
     "duplicates": 0.15,
 }
-ALLOWED_DETECTORS = set(DETECTOR_WEIGHTS.keys())
+ALLOWED_DETECTORS = {"label_quality", "visual_anomaly", "duplicates"}
 
 
 @asynccontextmanager
@@ -454,32 +455,61 @@ def scan_dataset(pid: str):
 
     seen: dict[str, str] = {}
     records: list[dict[str, Any]] = []
+    missing_paths = {iss["item_path"] for iss in issues if iss["issue_type"] == "missing_file"}
+    current_paths = {rel for _, rel, _ in items}
     with db() as cx:
-        cx.execute("DELETE FROM images WHERE project_id=?", (pid,))
+        existing = {
+            r["file_path"]: r["id"]
+            for r in cx.execute("SELECT id, file_path FROM images WHERE project_id=?", (pid,)).fetchall()
+        }
+        removed_ids = [iid for old_rel, iid in existing.items() if old_rel not in current_paths]
+        for i in range(0, len(removed_ids), 400):
+            chunk = removed_ids[i : i + 400]
+            ph = ",".join("?" for _ in chunk)
+            cx.execute(f"DELETE FROM images WHERE id IN ({ph})", tuple(chunk))
+
         cx.execute("DELETE FROM scan_issues WHERE project_id=?", (pid,))
         for f, rel, cls in items:
             status = "valid"
-            size = f.stat().st_size if f.exists() else 0
+            exists_on_disk = f.is_file()
+            size = f.stat().st_size if exists_on_disk else 0
             width = height = None
             digest = None
-            try:
-                digest = fingerprint(f)
-                with Image.open(f) as im:
-                    im.verify()
-                with Image.open(f) as im:
-                    width, height = im.size
-                if digest in seen:
-                    status = "duplicate"
-                else:
-                    seen[digest] = rel
-            except Exception as ex:
+            if not exists_on_disk:
                 status = "corrupt"
-                digest = digest or hashlib.sha256(rel.encode()).hexdigest()
-                issues.append({"issue_type": "corrupt_file", "item_path": rel, "detail": f"Ошибка декодирования: {str(ex)[:120]}"})
-            cx.execute(
-                "INSERT INTO images(project_id,file_path,file_name,class_name,file_hash,size,width,height,validation_status) VALUES(?,?,?,?,?,?,?,?,?)",
-                (pid, rel, f.name, cls, digest, size, width, height, status),
-            )
+                digest = hashlib.sha256(rel.encode()).hexdigest()
+                if rel not in missing_paths:
+                    issues.append({"issue_type": "missing_file", "item_path": rel, "detail": "Файл отсутствует на диске"})
+            else:
+                try:
+                    digest = fingerprint(f)
+                    with Image.open(f) as im:
+                        im.verify()
+                    with Image.open(f) as im:
+                        width, height = im.size
+                    if digest in seen:
+                        status = "duplicate"
+                    else:
+                        seen[digest] = rel
+                except Exception as ex:
+                    status = "corrupt"
+                    digest = digest or hashlib.sha256(rel.encode()).hexdigest()
+                    issues.append({"issue_type": "corrupt_file", "item_path": rel, "detail": f"Ошибка декодирования: {str(ex)[:120]}"})
+
+            if rel in existing:
+                cx.execute(
+                    """
+                    UPDATE images
+                    SET file_name=?, class_name=?, file_hash=?, size=?, width=?, height=?, validation_status=?
+                    WHERE id=?
+                    """,
+                    (f.name, cls, digest, size, width, height, status, existing[rel]),
+                )
+            else:
+                cx.execute(
+                    "INSERT INTO images(project_id,file_path,file_name,class_name,file_hash,size,width,height,validation_status) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (pid, rel, f.name, cls, digest, size, width, height, status),
+                )
             records.append({"path": rel, "class": cls, "status": status})
         for iss in issues:
             cx.execute(
@@ -637,6 +667,25 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
 
         if cancel_event.is_set():
             raise InterruptedError("Анализ отменён пользователем")
+
+        # 0. File integrity defects (corrupt / unreadable / missing files get top priority 100% risk for auditor triage)
+        for r in images:
+            if r["validation_status"] == "corrupt":
+                exists_disk = (base / r["file_path"]).is_file()
+                reason_c = (
+                    "Повреждённый файл: ошибка декодирования изображения (Pillow)"
+                    if exists_disk
+                    else "Файл из манифеста отсутствует на диске"
+                )
+                detections.append(
+                    (
+                        r["id"],
+                        "integrity",
+                        1.0,
+                        reason_c,
+                        {"method": "Pillow Integrity Check", "exists": exists_disk},
+                    )
+                )
 
         # 1. Confident Learning (Cleanlab) + Stratified K-Fold OOF on L2-normalized ResNet18 embeddings
         if "label_quality" in detectors and len(id_to_idx) >= 4:
@@ -1000,8 +1049,8 @@ def _query_images(
     items = rows(
         f"""
         SELECT i.*,
-          SUM(CASE d.detector_name WHEN 'label_quality' THEN d.score*0.55 WHEN 'visual_anomaly' THEN d.score*0.30 WHEN 'duplicates' THEN d.score*0.15 ELSE 0 END)
-            / NULLIF(SUM(CASE d.detector_name WHEN 'label_quality' THEN 0.55 WHEN 'visual_anomaly' THEN 0.30 WHEN 'duplicates' THEN 0.15 ELSE 0 END), 0) risk,
+          SUM(CASE d.detector_name WHEN 'integrity' THEN d.score*0.60 WHEN 'label_quality' THEN d.score*0.55 WHEN 'visual_anomaly' THEN d.score*0.30 WHEN 'duplicates' THEN d.score*0.15 ELSE 0 END)
+            / NULLIF(SUM(CASE d.detector_name WHEN 'integrity' THEN 0.60 WHEN 'label_quality' THEN 0.55 WHEN 'visual_anomaly' THEN 0.30 WHEN 'duplicates' THEN 0.15 ELSE 0 END), 0) risk,
           GROUP_CONCAT(DISTINCT d.detector_name) detectors,
           GROUP_CONCAT(DISTINCT d.reason) reasons,
           rv.status review_status,
@@ -1128,7 +1177,7 @@ def control_sample(pid: str, size: int = 12, seed: int = 42):
 
 
 @app.get("/api/images/{image_id}/preview")
-def preview(image_id: int):
+def preview(image_id: int, w: int = 1200):
     found = rows(
         "SELECT i.file_path, p.dataset_path FROM images i JOIN projects p ON p.id=i.project_id WHERE i.id=?",
         (image_id,),
@@ -1139,13 +1188,21 @@ def preview(image_id: int):
     file = (root / found[0]["file_path"]).resolve()
     if not file.is_relative_to(root) or not file.exists():
         raise HTTPException(404, "Файл недоступен")
+    max_w = min(max(int(w), 96), 1600)
+    max_h = max(96, int(max_w * 0.8))
+    quality = 82 if max_w <= 420 else 88
     try:
-        im = Image.open(file).convert("RGB")
-        im.thumbnail((1200, 960))
-        buf = io.BytesIO()
-        im.save(buf, format="JPEG", quality=88)
+        with Image.open(file) as raw_im:
+            im = ImageOps.exif_transpose(raw_im).convert("RGB")
+            im.thumbnail((max_w, max_h), Image.Resampling.BILINEAR)
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=quality)
         buf.seek(0)
-        return StreamingResponse(buf, media_type="image/jpeg")
+        return StreamingResponse(
+            buf,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=300"},
+        )
     except Exception:
         raise HTTPException(422, "Не удалось открыть изображение")
 
@@ -1206,10 +1263,12 @@ def report_csv(pid: str):
 @app.get("/api/projects/{pid}/report.pdf")
 def report_pdf(pid: str):
     stats = summary(pid)
+    all_items, _ = _query_images(pid, limit=5000)
+    flagged_items = [it for it in all_items if it.get("risk") is not None or it.get("validation_status") != "valid"]
+
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     w, h = A4
-    y = h - 54
     font_path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arial.ttf"
     bold_path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arialbd.ttf"
     if font_path.exists():
@@ -1222,30 +1281,131 @@ def report_pdf(pid: str):
     else:
         regular = bold = "Helvetica"
 
-    c.setFont(bold, 17)
-    c.drawString(48, y, f"SetLens {APP_VERSION} | Отчёт аудита датасета")
-    y -= 30
-    c.setFont(regular, 10)
-    lines = [
-        f"Проект: {stats['project']['name']}",
-        f"Путь: {stats['project'].get('dataset_path') or 'не задан'}",
-        f"Изображений: {stats['images']['total'] or 0} (валидных: {stats['images']['valid_count'] or 0})",
-        f"Классов: {stats['images']['classes'] or 0}",
-        f"Нечитаемых файлов: {stats['images']['corrupt'] or 0}",
-        f"Полных дубликатов (SHA-256): {stats['images']['duplicates'] or 0}",
-        f"Подозрительных объектов (последний запуск): {stats['findings']}",
-        f"Решения аудитора: {stats['reviews']['confirmed'] or 0} подтверждено / "
-        f"{stats['reviews']['rejected'] or 0} отклонено / {stats['reviews']['deferred'] or 0} отложено",
+    # Header banner
+    c.setFillColorRGB(0.06, 0.08, 0.12)
+    c.rect(0, h - 76, w, 76, fill=1, stroke=0)
+    c.setFillColorRGB(0.23, 0.51, 0.96)
+    c.rect(0, h - 78, w, 2, fill=1, stroke=0)
+    c.setFillColorRGB(0.96, 0.97, 0.99)
+    c.setFont(bold, 16)
+    c.drawString(42, h - 34, f"SetLens {APP_VERSION} — Отчёт аудита датасета")
+    c.setFont(regular, 9.5)
+    c.setFillColorRGB(0.68, 0.73, 0.82)
+    c.drawString(42, h - 54, f"Проект: {stats['project']['name']}   |   Сформирован: {now()[:19].replace('T', ' ')} UTC")
+
+    y = h - 104
+    c.setFillColorRGB(0.10, 0.12, 0.16)
+    c.setFont(bold, 11.5)
+    c.drawString(42, y, "1. Сводка проекта и целостности")
+    y -= 18
+    c.setFont(regular, 9.5)
+    summary_lines = [
+        f"Путь к датасету (Read-Only): {stats['project'].get('dataset_path') or 'не задан'}",
+        f"Всего файлов: {stats['images']['total'] or 0}  |  Валидных: {stats['images']['valid_count'] or 0}  |  Классов: {stats['images']['classes'] or 0}",
+        f"Повреждённых / нечитаемых: {stats['images']['corrupt'] or 0}  |  Полных дубликатов (SHA-256): {stats['images']['duplicates'] or 0}",
+        f"Обнаружено подозрительных объектов: {stats['findings']}  |  Решения аудитора: "
+        f"{stats['reviews']['confirmed'] or 0} подтверждено, {stats['reviews']['rejected'] or 0} отклонено, {stats['reviews']['deferred'] or 0} отложено",
     ]
     if stats.get("last_run"):
         lr = stats["last_run"]
-        lines.append(f"Последний запуск: {lr['started_at']} ({lr['status']}, время {lr['duration']:.1f} с)")
-    for line in lines:
-        c.drawString(48, y, line[:110])
-        y -= 18
-    c.setFont(regular, 9)
-    c.drawString(48, y - 10, "Автоматические оценки указывают на признаки подозрительности для выборочной проверки")
-    c.drawString(48, y - 24, "и не являются доказательством преднамеренного отравления данных.")
+        summary_lines.append(f"Последний анализ: {lr['started_at'][:19].replace('T', ' ')} ({lr['status']}, длительность {lr['duration']:.1f} с)")
+    for line in summary_lines:
+        c.drawString(42, y, line[:112])
+        y -= 15
+
+    # Class counts
+    cls_counts = stats.get("class_counts") or {}
+    if cls_counts:
+        y -= 8
+        c.setFont(bold, 11.5)
+        c.drawString(42, y, "2. Распределение по классам")
+        y -= 16
+        c.setFont(regular, 9)
+        cls_parts = [f"{k}: {v}" for k, v in cls_counts.items()]
+        row_str = ""
+        for part in cls_parts:
+            cand = f"{row_str}   ·   {part}" if row_str else part
+            if len(cand) > 105:
+                c.drawString(42, y, row_str)
+                y -= 13
+                row_str = part
+            else:
+                row_str = cand
+        if row_str:
+            c.drawString(42, y, row_str)
+            y -= 14
+
+    if stats.get("imbalance_warning"):
+        c.setFillColorRGB(0.72, 0.35, 0.05)
+        c.drawString(42, y, f"Примечание: {stats['imbalance_warning'][:105]}")
+        c.setFillColorRGB(0.10, 0.12, 0.16)
+        y -= 15
+
+    # Top suspicious / reviewed items table
+    y -= 10
+    c.setFont(bold, 11.5)
+    c.drawString(42, y, f"3. Приоритетные сигналы аудита (показано {min(len(flagged_items), 35)} из {len(flagged_items)})")
+    y -= 18
+
+    status_ru = {
+        "pending": "Ждёт решения",
+        "confirmed": "Проблема (искл.)",
+        "rejected": "В порядке",
+        "deferred": "Отложено",
+        "corrupt": "Повреждён",
+        "duplicate": "Дубликат",
+    }
+
+    def draw_table_header(cur_y: float) -> float:
+        c.setFillColorRGB(0.93, 0.94, 0.96)
+        c.rect(42, cur_y - 4, w - 84, 16, fill=1, stroke=0)
+        c.setFillColorRGB(0.15, 0.18, 0.24)
+        c.setFont(bold, 8.5)
+        c.drawString(46, cur_y, "№")
+        c.drawString(66, cur_y, "Файл")
+        c.drawString(245, cur_y, "Метка -> Прогноз OOF")
+        c.drawString(420, cur_y, "Риск")
+        c.drawString(468, cur_y, "Статус")
+        return cur_y - 16
+
+    if not flagged_items:
+        c.setFont(regular, 9.5)
+        c.drawString(42, y, "Подозрительных объектов не обнаружено.")
+        y -= 16
+    else:
+        y = draw_table_header(y)
+        c.setFont(regular, 8.5)
+        for idx, it in enumerate(flagged_items[:35], start=1):
+            if y < 68:
+                c.showPage()
+                y = h - 52
+                y = draw_table_header(y)
+                c.setFont(regular, 8.5)
+            c.setFillColorRGB(0.12, 0.14, 0.18)
+            fname = str(it.get("file_path") or it.get("file_name") or "")[-32:]
+            cls_str = str(it.get("class_name") or "")
+            pred_lbl = it.get("predicted_label")
+            if pred_lbl and pred_lbl != cls_str:
+                cls_str = f"{cls_str} -> {pred_lbl}"
+            risk_val = it.get("risk")
+            risk_str = f"{round(risk_val * 100)}%" if risk_val is not None else "—"
+            st_key = it.get("review_status") or it.get("validation_status") or ""
+            st_str = status_ru.get(st_key, st_key)
+
+            c.drawString(46, y, str(idx))
+            c.drawString(66, y, fname)
+            c.drawString(245, y, cls_str[:30])
+            c.drawString(420, y, risk_str)
+            c.drawString(468, y, st_str[:18])
+            y -= 13.5
+
+    if y < 56:
+        c.showPage()
+        y = h - 52
+    c.setFillColorRGB(0.42, 0.45, 0.52)
+    c.setFont(regular, 8)
+    c.drawString(42, 36, "Автоматические оценки указывают на признаки подозрительности для выборочной проверки оператором (Human-in-the-Loop).")
+    c.drawString(42, 24, "Исходные файлы датасета не изменяются (режим Read-Only).")
     c.save()
     buf.seek(0)
     return StreamingResponse(
