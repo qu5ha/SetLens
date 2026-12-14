@@ -1197,21 +1197,21 @@
   border-color: var(--ok-line);
   color: #86efac;
 }
-.verdict-btn.yes:hover { background: rgba(34, 197, 94, 0.24); color: #fff; }
+.verdict-btn.yes:hover, .verdict-btn.yes.chosen { background: rgba(34, 197, 94, 0.28); border-color: #22c55e; color: #fff; }
 
 .verdict-btn.no {
   background: var(--warn-soft);
   border-color: var(--warn-line);
   color: #fcd34d;
 }
-.verdict-btn.no:hover { background: rgba(245, 158, 11, 0.24); color: #fff; }
+.verdict-btn.no:hover, .verdict-btn.no.chosen { background: rgba(245, 158, 11, 0.28); border-color: #f59e0b; color: #fff; }
 
 .verdict-btn.defer {
   height: 30px;
   font-size: 11.5px;
   color: var(--ink-2);
 }
-.verdict-btn.defer:hover { background: var(--bg-elevated); color: var(--ink); }
+.verdict-btn.defer:hover, .verdict-btn.defer.chosen { background: var(--bg-elevated); border-color: var(--accent); color: var(--ink); }
 
 kbd {
   display: inline-grid;

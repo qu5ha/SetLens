@@ -104,6 +104,7 @@ declare global {
 }
 
 const DETECTOR_LABELS: Record<string, string> = {
+  integrity: 'Повреждение файла (Pillow)',
   label_quality: 'Подмена меток (Cleanlab)',
   visual_anomaly: 'Визуальная аномалия',
   duplicates: 'Дубликат (SHA-256)',
@@ -501,8 +502,9 @@ export default function App() {
   const isRunning = scanning || (job && ['queued', 'running', 'cancelling'].includes(job.status))
 
   // Unified 1-CLICK Scan + Analyze workflow (UX02)!
-  async function runOneClickCheck(explicitPath?: string) {
-    if (!project) return
+  async function runOneClickCheck(explicitPath?: string, targetProj?: Project) {
+    const activeProj = targetProj || project
+    if (!activeProj) return
     const pathToUse = (explicitPath ?? datasetPath).trim()
     if (!pathToUse) {
       setError('Укажите путь к папке датасета')
@@ -511,23 +513,23 @@ export default function App() {
     setScanning(true)
     setError('')
     try {
-      if (pathToUse !== (project.dataset_path || '')) {
-        await api<Project>(`/projects/${project.id}`, {
+      if (pathToUse !== (activeProj.dataset_path || '')) {
+        await api<Project>(`/projects/${activeProj.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ name: project.name, dataset_path: pathToUse }),
+          body: JSON.stringify({ name: activeProj.name, dataset_path: pathToUse }),
         })
         setDatasetPath(pathToUse)
       }
-      const scanRes = await api<any>(`/projects/${project.id}/scan`, { method: 'POST' })
+      const scanRes = await api<any>(`/projects/${activeProj.id}/scan`, { method: 'POST' })
       await loadProjects()
-      await loadProject({ ...project, dataset_path: pathToUse })
+      await loadProject({ ...activeProj, dataset_path: pathToUse })
       if ((scanRes.valid || 0) < 2) {
         setMessage(
           `Сканирование завершено (${fmt(scanRes.total)} файлов), но для ML-анализа нужно минимум 2 валидных изображения.`
         )
         return
       }
-      const j = await api<any>(`/projects/${project.id}/analyze`, {
+      const j = await api<any>(`/projects/${activeProj.id}/analyze`, {
         method: 'POST',
         body: JSON.stringify({
           detectors,
@@ -570,10 +572,11 @@ export default function App() {
 
   async function createProject() {
     if (!newName.trim()) return
+    const chosenPath = newPath.trim()
     try {
       const p = await api<Project>('/projects', {
         method: 'POST',
-        body: JSON.stringify({ name: newName.trim(), dataset_path: newPath.trim() || null }),
+        body: JSON.stringify({ name: newName.trim(), dataset_path: chosenPath || null }),
       })
       setProjects((x) => [p, ...x])
       setProject(p)
@@ -581,11 +584,10 @@ export default function App() {
       setNewModal(false)
       setNewName('')
       setNewPath('')
-      setMessage('Проект создан')
-      if (p.dataset_path) {
-        setTimeout(() => {
-          setProject(p)
-        }, 50)
+      if (chosenPath) {
+        await runOneClickCheck(chosenPath, p)
+      } else {
+        setMessage('Проект создан')
       }
     } catch (e: any) {
       setError(e.message)
@@ -792,21 +794,31 @@ export default function App() {
           )}
         </div>
 
+        {item.review_reason && (
+          <div className="signal-card neutral">
+            <b>Решение аудитора:</b> {item.review_reason}
+            {item.review_comment ? ` — ${item.review_comment}` : ''}
+          </div>
+        )}
+
         {!rejecting ? (
           <div className="verdict-box">
             <div className="verdict-row">
               <button
-                className="verdict-btn yes"
+                className={`verdict-btn yes ${item.review_status === 'confirmed' ? 'chosen' : ''}`}
                 onClick={() => submitReview(item, 'confirmed')}
               >
                 <Check size={14} /> Проблема <kbd>1</kbd>
               </button>
-              <button className="verdict-btn no" onClick={() => setRejecting(true)}>
+              <button
+                className={`verdict-btn no ${item.review_status === 'rejected' ? 'chosen' : ''}`}
+                onClick={() => setRejecting(true)}
+              >
                 <X size={14} /> В порядке <kbd>2</kbd>
               </button>
             </div>
             <button
-              className="verdict-btn defer"
+              className={`verdict-btn defer ${item.review_status === 'deferred' ? 'chosen' : ''}`}
               onClick={() => submitReview(item, 'deferred')}
             >
               <Clock3 size={13} /> Отложить на позже <kbd>3</kbd>
@@ -1405,7 +1417,7 @@ export default function App() {
                                 </div>
                               ) : (
                                 <img
-                                  src={`${API}/images/${i.id}/preview`}
+                                  src={`${API}/images/${i.id}/preview?w=360`}
                                   loading="lazy"
                                   alt={i.file_name}
                                 />
@@ -1481,7 +1493,7 @@ export default function App() {
                                       </div>
                                     ) : (
                                       <img
-                                        src={`${API}/images/${i.id}/preview`}
+                                        src={`${API}/images/${i.id}/preview?w=160`}
                                         loading="lazy"
                                         alt=""
                                       />
@@ -1806,7 +1818,13 @@ export default function App() {
                     className="btn btn-ghost"
                     onClick={async () => {
                       const p = await window.pywebview?.api?.pick_folder?.()
-                      if (p) setNewPath(p)
+                      if (p) {
+                        setNewPath(p)
+                        if (!newName.trim()) {
+                          const baseName = p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || ''
+                          if (baseName) setNewName(baseName)
+                        }
+                      }
                     }}
                   >
                     Обзор…
@@ -1823,7 +1841,7 @@ export default function App() {
                 disabled={!newName.trim()}
                 onClick={createProject}
               >
-                Создать проект
+                {newPath.trim() ? 'Создать и проверить' : 'Создать проект'}
               </button>
             </div>
           </div>
