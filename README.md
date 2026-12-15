@@ -27,7 +27,9 @@
 - `src/` — интерфейс студии на `React 19 + TypeScript + Vite`.
 - `demo_dataset/` и `demo_test_photo/` — демонстрационный HD-набор фотографий (4 класса цветов, 242 файла) и тестовое фото для живой проверки «подброса».
 - [Презентация_SetLens_v3.pptx](Презентация_SetLens_v3.pptx), [РЕЧЬ_ПРЕДЗАЩИТА.md](РЕЧЬ_ПРЕДЗАЩИТА.md), [ДЕМО_ПРЕПОДАВАТЕЛЮ.md](ДЕМО_ПРЕПОДАВАТЕЛЮ.md) — презентация (12 слайдов), текст выступления и сценарий живой демонстрации.
-- [docs/ROADMAP_SetLens.md](docs/ROADMAP_SetLens.md) — актуальный план разработки и статус задач.
+- [docs/COMPLETED.md](docs/COMPLETED.md) — актуальное описание реализованной архитектуры и функциональности.
+- [docs/BACKLOG.md](docs/BACKLOG.md) — плоский список открытых задач (`SL-XXX`).
+- [docs/CHANGELOG.md](docs/CHANGELOG.md) — история пользовательских изменений по версиям.
 - [docs/Руководство_по_методу_и_обучению_SetLens.md](docs/Руководство_по_методу_и_обучению_SetLens.md) и [docs/Обзор_литературы_и_ранжирование_SetLens.md](docs/Обзор_литературы_и_ранжирование_SetLens.md) — описание математического метода, обучения и литературный обзор.
 - [article/Статья.docx](article/Статья.docx) и [article/experiment/reproduce_experiment.py](article/experiment/reproduce_experiment.py) — научная статья и воспроизводимый эксперимент на CIFAR-10 (50 000 train / 10 000 test).
 
