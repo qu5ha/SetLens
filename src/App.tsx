@@ -31,6 +31,19 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react'
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Input,
+  Select,
+  Skeleton,
+  Tabs,
+  Textarea,
+  type BadgeTone,
+} from './components/ui'
 
 const API_ROOT =
   import.meta.env.VITE_API_URL ||
@@ -150,6 +163,12 @@ const fmtSize = (bytes: number | null | undefined) => {
 const detName = (id: string) => DETECTOR_LABELS[id] || id
 const riskTier = (r: number | null | undefined) =>
   r == null ? 'none' : r >= 0.75 ? 'high' : r >= 0.45 ? 'mid' : 'low'
+const statusTone = (status: string | null | undefined): BadgeTone => {
+  if (status === 'confirmed' || status === 'valid' || status === 'completed') return 'ok'
+  if (status === 'pending' || status === 'running' || status === 'deferred') return 'warn'
+  if (status === 'corrupt' || status === 'failed') return 'danger'
+  return 'neutral'
+}
 
 export default function App() {
   const [modality, setModality] = useState<Modality>('images')
@@ -199,6 +218,10 @@ export default function App() {
   const [contamination, setContamination] = useState(5)
   const [cvFolds, setCvFolds] = useState(5)
   const [scanning, setScanning] = useState(false)
+  const [loadingProjects, setLoadingProjects] = useState(true)
+  const [loadingProject, setLoadingProject] = useState(false)
+  const [savingReview, setSavingReview] = useState(false)
+  const [creatingProject, setCreatingProject] = useState(false)
   const [job, setJob] = useState<any>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -214,9 +237,13 @@ export default function App() {
   }, [])
 
   const loadProjects = useCallback(async () => {
-    const p = await api<Project[]>('/projects')
-    setProjects(p)
-    setProject((old) => (old ? p.find((x) => x.id === old.id) || p[0] || null : p[0] || null))
+    try {
+      const p = await api<Project[]>('/projects')
+      setProjects(p)
+      setProject((old) => (old ? p.find((x) => x.id === old.id) || p[0] || null : p[0] || null))
+    } finally {
+      setLoadingProjects(false)
+    }
   }, [])
 
   const loadControlSample = useCallback(async (pid: string, seed = 42) => {
@@ -232,18 +259,23 @@ export default function App() {
   const loadProject = useCallback(
     async (p: Project) => {
       setProject(p)
-      const [s, im, rr, mm] = await Promise.all([
-        api(`/projects/${p.id}/summary`),
-        api<Item[]>(`/projects/${p.id}/images?limit=5000`),
-        api(`/projects/${p.id}/runs`),
-        api(`/projects/${p.id}/modules`),
-      ])
-      setSummary(s)
-      setItems(im)
-      setRuns(rr)
-      setModules(mm)
-      setDatasetPath(p.dataset_path || '')
-      loadControlSample(p.id, 42)
+      setLoadingProject(true)
+      try {
+        const [s, im, rr, mm] = await Promise.all([
+          api(`/projects/${p.id}/summary`),
+          api<Item[]>(`/projects/${p.id}/images?limit=5000`),
+          api(`/projects/${p.id}/runs`),
+          api(`/projects/${p.id}/modules`),
+        ])
+        setSummary(s)
+        setItems(im)
+        setRuns(rr)
+        setModules(mm)
+        setDatasetPath(p.dataset_path || '')
+        loadControlSample(p.id, 42)
+      } finally {
+        setLoadingProject(false)
+      }
     },
     [loadControlSample]
   )
@@ -409,7 +441,8 @@ export default function App() {
 
   const submitReview = useCallback(
     async (item: Item, status: string, reason?: string, comment?: string) => {
-      if (!project) return
+      if (!project || savingReview) return
+      setSavingReview(true)
       try {
         // Remember next item in current list so review flow feels effortless
         const curIdx = filteredItems.findIndex((x) => x.id === item.id)
@@ -434,9 +467,11 @@ export default function App() {
         )
       } catch (e: any) {
         setError(e.message)
+      } finally {
+        setSavingReview(false)
       }
     },
-    [project, filteredItems, loadProject]
+    [project, savingReview, filteredItems, loadProject]
   )
 
   // Keyboard shortcuts across Workspace & Focus Mode
@@ -571,8 +606,9 @@ export default function App() {
   }
 
   async function createProject() {
-    if (!newName.trim()) return
+    if (!newName.trim() || creatingProject) return
     const chosenPath = newPath.trim()
+    setCreatingProject(true)
     try {
       const p = await api<Project>('/projects', {
         method: 'POST',
@@ -591,6 +627,8 @@ export default function App() {
       }
     } catch (e: any) {
       setError(e.message)
+    } finally {
+      setCreatingProject(false)
     }
   }
 
@@ -703,74 +741,90 @@ export default function App() {
           </div>
         )}
 
-        <div className="insp-head">
-          <div style={{ minWidth: 0 }}>
-            <h3>{item.file_name}</h3>
-            <div className="insp-path" title={item.file_path}>
-              {item.file_path}
-            </div>
-            <div className="insp-specs">
-              <span>{item.width || '?'}×{item.height || '?'} px</span>
-              <span>·</span>
-              <span>{fmtSize(item.size)}</span>
-            </div>
-          </div>
-          <div className="insp-step">
-            <button className="btn-icon btn-sm" onClick={() => stepSelection(-1)} title="Предыдущее (←)">
-              <ArrowLeft size={13} />
-            </button>
-            <span>
-              {selectedIndex + 1}/{filteredItems.length}
-            </span>
-            <button className="btn-icon btn-sm" onClick={() => stepSelection(1)} title="Следующее (→)">
-              <ArrowRight size={13} />
-            </button>
-          </div>
-        </div>
-
-        <div className="diff-box">
-          <div className="diff-col">
-            <span>Метка в датасете</span>
-            <b>
-              {item.class_name}
-              {item.given_prob != null ? ` (${Math.round(item.given_prob * 100)}%)` : ''}
-            </b>
-          </div>
-          <ArrowRight size={14} style={{ color: 'var(--ink-3)' }} />
-          <div
-            className={`diff-col ${
-              item.predicted_label && item.predicted_label !== item.class_name ? 'pred' : ''
-            }`}
-          >
-            <span>Прогноз модели (OOF)</span>
-            <b>
-              {item.predicted_label
-                ? `${item.predicted_label} (${Math.round((item.predicted_prob || 0) * 100)}%)`
-                : 'Совпадает / нет'}
-            </b>
-          </div>
-        </div>
-
-        <div className="risk-row">
-          <span>
-            Риск:{' '}
-            {pct != null ? (
-              <span className={`risk-meter ${tier}`}>
-                <span className="risk-meter-track">
-                  <i style={{ width: `${pct}%` }} />
+        <Card density="compact" className="insp-section">
+          <div className="insp-head">
+            <div style={{ minWidth: 0 }}>
+              <h3>{item.file_name}</h3>
+              <div className="insp-path" title={item.file_path}>
+                {item.file_path}
+              </div>
+              <div className="insp-specs">
+                <span>
+                  {item.width || '?'}×{item.height || '?'} px
                 </span>
-                {pct}%
+                <span>·</span>
+                <span>{fmtSize(item.size)}</span>
+              </div>
+            </div>
+            <div className="insp-step">
+              <Button
+                variant="icon"
+                size="sm"
+                onClick={() => stepSelection(-1)}
+                title="Предыдущее (←)"
+                aria-label="Предыдущее изображение"
+              >
+                <ArrowLeft size={13} />
+              </Button>
+              <span>
+                {selectedIndex + 1}/{filteredItems.length}
               </span>
-            ) : (
-              <span style={{ color: 'var(--ink-3)' }}>нет</span>
-            )}
-          </span>
-          <span className={`status-pill ${item.review_status || item.validation_status}`}>
-            {STATUS_LABELS[item.review_status || item.validation_status] ||
-              item.review_status ||
-              item.validation_status}
-          </span>
-        </div>
+              <Button
+                variant="icon"
+                size="sm"
+                onClick={() => stepSelection(1)}
+                title="Следующее (→)"
+                aria-label="Следующее изображение"
+              >
+                <ArrowRight size={13} />
+              </Button>
+            </div>
+          </div>
+
+          <div className="diff-box">
+            <div className="diff-col">
+              <span>Метка в датасете</span>
+              <b>
+                {item.class_name}
+                {item.given_prob != null ? ` (${Math.round(item.given_prob * 100)}%)` : ''}
+              </b>
+            </div>
+            <ArrowRight size={14} className="diff-arrow" aria-hidden="true" />
+            <div
+              className={`diff-col ${
+                item.predicted_label && item.predicted_label !== item.class_name ? 'pred' : ''
+              }`}
+            >
+              <span>Прогноз модели (OOF)</span>
+              <b>
+                {item.predicted_label
+                  ? `${item.predicted_label} (${Math.round((item.predicted_prob || 0) * 100)}%)`
+                  : 'Совпадает / нет'}
+              </b>
+            </div>
+          </div>
+
+          <div className="risk-row">
+            <span>
+              Риск:{' '}
+              {pct != null ? (
+                <span className={`risk-meter ${tier}`}>
+                  <span className="risk-meter-track">
+                    <i style={{ width: `${pct}%` }} />
+                  </span>
+                  {pct}%
+                </span>
+              ) : (
+                <span className="risk-none">нет</span>
+              )}
+            </span>
+            <Badge tone={statusTone(item.review_status || item.validation_status)}>
+              {STATUS_LABELS[item.review_status || item.validation_status] ||
+                item.review_status ||
+                item.validation_status}
+            </Badge>
+          </div>
+        </Card>
 
         <div className="signal-list">
           {item.detections_detail && item.detections_detail.length > 0 ? (
@@ -801,61 +855,81 @@ export default function App() {
           </div>
         )}
 
-        {!rejecting ? (
-          <div className="verdict-box">
-            <div className="verdict-row">
+        <Card density="compact">
+          {!rejecting ? (
+            <div className="verdict-box">
+              <div className="verdict-row">
+                <button
+                  type="button"
+                  disabled={savingReview}
+                  className={`verdict-btn yes ${item.review_status === 'confirmed' ? 'chosen' : ''}`}
+                  onClick={() => submitReview(item, 'confirmed')}
+                >
+                  <Check size={14} /> Проблема <kbd>1</kbd>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingReview}
+                  className={`verdict-btn no ${item.review_status === 'rejected' ? 'chosen' : ''}`}
+                  onClick={() => setRejecting(true)}
+                >
+                  <X size={14} /> В порядке <kbd>2</kbd>
+                </button>
+              </div>
               <button
-                className={`verdict-btn yes ${item.review_status === 'confirmed' ? 'chosen' : ''}`}
-                onClick={() => submitReview(item, 'confirmed')}
+                type="button"
+                disabled={savingReview}
+                className={`verdict-btn defer ${item.review_status === 'deferred' ? 'chosen' : ''}`}
+                onClick={() => submitReview(item, 'deferred')}
               >
-                <Check size={14} /> Проблема <kbd>1</kbd>
-              </button>
-              <button
-                className={`verdict-btn no ${item.review_status === 'rejected' ? 'chosen' : ''}`}
-                onClick={() => setRejecting(true)}
-              >
-                <X size={14} /> В порядке <kbd>2</kbd>
+                <Clock3 size={13} /> Отложить на позже <kbd>3</kbd>
               </button>
             </div>
-            <button
-              className={`verdict-btn defer ${item.review_status === 'deferred' ? 'chosen' : ''}`}
-              onClick={() => submitReview(item, 'deferred')}
-            >
-              <Clock3 size={13} /> Отложить на позже <kbd>3</kbd>
-            </button>
-          </div>
-        ) : (
-          <div className="reject-inline">
-            <b style={{ fontSize: 12 }}>Почему сигнал ложный?</b>
-            <select autoFocus value={rejectWhy} onChange={(e) => setRejectWhy(e.target.value)}>
-              <option value="">Выберите причину…</option>
-              <option value="Метка соответствует изображению">Метка соответствует изображению</option>
-              <option value="Редкий, но допустимый пример">Редкий, но допустимый пример</option>
-              <option value="Изображение корректное">Изображение корректное</option>
-              <option value="Другая причина">Другая причина</option>
-            </select>
-            {rejectWhy === 'Другая причина' && (
-              <textarea
-                rows={2}
-                value={rejectComment}
-                onChange={(e) => setRejectComment(e.target.value)}
-                placeholder="Короткий комментарий…"
-              />
-            )}
-            <div className="reject-inline-actions">
-              <button className="btn btn-ghost btn-sm" onClick={() => setRejecting(false)}>
-                Отмена
-              </button>
-              <button
-                className="btn btn-primary btn-sm"
-                disabled={!rejectWhy || (rejectWhy === 'Другая причина' && !rejectComment.trim())}
-                onClick={() => submitReview(item, 'rejected', rejectWhy, rejectComment)}
-              >
-                Сохранить
-              </button>
+          ) : (
+            <div className="reject-inline">
+              <Field label="Почему сигнал ложный?" htmlFor="reject-reason-select">
+                <Select
+                  id="reject-reason-select"
+                  compact
+                  autoFocus
+                  value={rejectWhy}
+                  onChange={(e) => setRejectWhy(e.target.value)}
+                >
+                  <option value="">Выберите причину…</option>
+                  <option value="Метка соответствует изображению">Метка соответствует изображению</option>
+                  <option value="Редкий, но допустимый пример">Редкий, но допустимый пример</option>
+                  <option value="Изображение корректное">Изображение корректное</option>
+                  <option value="Другая причина">Другая причина</option>
+                </Select>
+              </Field>
+              {rejectWhy === 'Другая причина' && (
+                <Field label="Комментарий" htmlFor="reject-comment-input">
+                  <Textarea
+                    id="reject-comment-input"
+                    rows={2}
+                    value={rejectComment}
+                    onChange={(e) => setRejectComment(e.target.value)}
+                    placeholder="Короткое пояснение решения…"
+                  />
+                </Field>
+              )}
+              <div className="reject-inline-actions">
+                <Button variant="secondary" size="sm" onClick={() => setRejecting(false)}>
+                  Отмена
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={savingReview}
+                  disabled={!rejectWhy || (rejectWhy === 'Другая причина' && !rejectComment.trim())}
+                  onClick={() => submitReview(item, 'rejected', rejectWhy, rejectComment)}
+                >
+                  Сохранить
+                </Button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </Card>
       </>
     )
   }
@@ -873,26 +947,37 @@ export default function App() {
           </div>
 
           {/* Modality switcher (M01) */}
-          <div className="modality-tabs" role="tablist" aria-label="Тип данных">
-            <button
-              className={`mod-tab ${modality === 'images' ? 'active' : ''}`}
-              onClick={() => setModality('images')}
-            >
-              <ImageIcon size={14} /> Изображения
-            </button>
-            <button
-              className={`mod-tab ${modality === 'text' ? 'active' : ''}`}
-              onClick={() => setModality('text')}
-            >
-              <FileText size={14} /> Текст <span className="soon-tag">скоро</span>
-            </button>
-            <button
-              className={`mod-tab ${modality === 'audio' ? 'active' : ''}`}
-              onClick={() => setModality('audio')}
-            >
-              <Mic size={14} /> Аудио <span className="soon-tag">скоро</span>
-            </button>
-          </div>
+          <Tabs
+            ariaLabel="Тип данных"
+            value={modality}
+            onChange={setModality}
+            options={[
+              {
+                value: 'images',
+                label: (
+                  <>
+                    <ImageIcon size={14} /> Изображения
+                  </>
+                ),
+              },
+              {
+                value: 'text',
+                label: (
+                  <>
+                    <FileText size={14} /> Текст <span className="soon-tag">скоро</span>
+                  </>
+                ),
+              },
+              {
+                value: 'audio',
+                label: (
+                  <>
+                    <Mic size={14} /> Аудио <span className="soon-tag">скоро</span>
+                  </>
+                ),
+              },
+            ]}
+          />
         </div>
 
         {modality === 'images' && (
@@ -914,9 +999,11 @@ export default function App() {
               <ChevronDown size={13} />
             </div>
 
-            <button
-              className="btn-icon"
+            <Button
+              variant="icon"
+              size="md"
               title="Новый проект"
+              aria-label="Создать новый проект"
               onClick={() => {
                 setNewName('')
                 setNewPath('')
@@ -924,7 +1011,7 @@ export default function App() {
               }}
             >
               <Plus size={15} />
-            </button>
+            </Button>
 
             {isRunning ? (
               <div className="run-pill">
@@ -939,15 +1026,16 @@ export default function App() {
                   </span>
                 )}
                 {!scanning && (
-                  <button className="btn btn-danger btn-sm" onClick={cancelRun}>
+                  <Button variant="danger" size="sm" onClick={cancelRun}>
                     <Square size={11} /> Стоп
-                  </button>
+                  </Button>
                 )}
               </div>
             ) : (
               project && (
-                <button
-                  className="btn btn-primary"
+                <Button
+                  variant="primary"
+                  size="md"
                   onClick={() =>
                     datasetPath.trim()
                       ? runOneClickCheck()
@@ -959,7 +1047,7 @@ export default function App() {
                 >
                   <Play size={13} />
                   {datasetPath.trim() ? 'Проверить датасет' : 'Выбрать папку'}
-                </button>
+                </Button>
               )
             )}
           </div>
@@ -968,25 +1056,27 @@ export default function App() {
         <div className="bar-right">
           {modality === 'images' && project && (
             <>
-              <button
-                className="btn btn-ghost"
+              <Button
+                variant="secondary"
+                size="md"
                 onClick={() => setParamsModal(true)}
                 title="Параметры анализа и папка датасета"
               >
                 <SlidersHorizontal size={14} /> Параметры
-              </button>
+              </Button>
 
               <div className="pop-anchor" onClick={(e) => e.stopPropagation()}>
-                <button
-                  className="btn btn-ghost"
+                <Button
+                  variant="secondary"
+                  size="md"
                   onClick={() => setExportOpen((o) => !o)}
                   disabled={!hasDataset}
                 >
                   <ArrowDownToLine size={14} /> Экспорт
-                </button>
+                </Button>
                 {exportOpen && (
                   <div className="pop-menu">
-                    <button className="pop-item" onClick={() => download('export.zip')}>
+                    <button type="button" className="pop-item" onClick={() => download('export.zip')}>
                       <Archive size={15} />
                       <div>
                         <b>Очищенная копия (ZIP)</b>
@@ -996,14 +1086,14 @@ export default function App() {
                         </small>
                       </div>
                     </button>
-                    <button className="pop-item" onClick={() => download('report.pdf')}>
+                    <button type="button" className="pop-item" onClick={() => download('report.pdf')}>
                       <FileBarChart size={15} />
                       <div>
                         <b>Сводный отчёт (PDF)</b>
                         <small>Статистика проверок и решений для документации</small>
                       </div>
                     </button>
-                    <button className="pop-item" onClick={() => download('report.csv')}>
+                    <button type="button" className="pop-item" onClick={() => download('report.csv')}>
                       <FileText size={15} />
                       <div>
                         <b>Таблица находок (CSV)</b>
@@ -1022,9 +1112,11 @@ export default function App() {
       {modality === 'text' ? (
         <main className="stub-screen">
           <div className="stub-card">
-            <span className="stub-pill">В разработке · Roadmap P2</span>
+            <Badge tone="warn" pill>
+              В разработке · Roadmap P2
+            </Badge>
             <div className="stub-icon">
-              <FileText size={26} />
+              <FileText size={24} />
             </div>
             <h2>Аудит текстовых датасетов (NLP)</h2>
             <p>
@@ -1042,17 +1134,19 @@ export default function App() {
                 <ShieldCheck size={14} /> Поиск точных и нечётких дубликатов, 100% локально на CPU
               </div>
             </div>
-            <button className="btn btn-primary" onClick={() => setModality('images')}>
+            <Button variant="primary" size="lg" onClick={() => setModality('images')}>
               <ArrowLeft size={14} /> Вернуться к аудиту изображений
-            </button>
+            </Button>
           </div>
         </main>
       ) : modality === 'audio' ? (
         <main className="stub-screen">
           <div className="stub-card">
-            <span className="stub-pill">В разработке · Roadmap P2</span>
+            <Badge tone="warn" pill>
+              В разработке · Roadmap P2
+            </Badge>
             <div className="stub-icon">
-              <Mic size={26} />
+              <Mic size={24} />
             </div>
             <h2>Аудит аудио-датасетов (Audio)</h2>
             <p>
@@ -1070,9 +1164,9 @@ export default function App() {
                 <ShieldCheck size={14} /> Автоматическое выявление пустых записей, обрывов и дубликатов
               </div>
             </div>
-            <button className="btn btn-primary" onClick={() => setModality('images')}>
+            <Button variant="primary" size="lg" onClick={() => setModality('images')}>
               <ArrowLeft size={14} /> Вернуться к аудиту изображений
-            </button>
+            </Button>
           </div>
         </main>
       ) : (
@@ -1082,74 +1176,91 @@ export default function App() {
             <div className="rail-scroll">
               <div className="rail-section">
                 <div className="rail-title">Выборки</div>
-                <button
-                  className={`rail-item ${smartView === 'all' ? 'active' : ''}`}
-                  onClick={() => setSmartView('all')}
-                >
-                  <ImageIcon size={14} />
-                  <span>Все изображения</span>
-                  <b className="rail-badge">{fmt(items.length)}</b>
-                </button>
-                <button
-                  className={`rail-item ${smartView === 'flagged' ? 'active' : ''}`}
-                  onClick={() => setSmartView('flagged')}
-                >
-                  <AlertTriangle size={14} />
-                  <span>Подозрительные</span>
-                  <b className={`rail-badge ${counts.flagged ? 'warn' : ''}`}>
-                    {fmt(counts.flagged)}
-                  </b>
-                </button>
-                <button
-                  className={`rail-item ${smartView === 'integrity' ? 'active' : ''}`}
-                  onClick={() => setSmartView('integrity')}
-                >
-                  <Layers3 size={14} />
-                  <span>Битые и дубли</span>
-                  <b className={`rail-badge ${counts.integrity ? 'warn' : ''}`}>
-                    {fmt(counts.integrity)}
-                  </b>
-                </button>
-                <button
-                  className={`rail-item ${smartView === 'control' ? 'active' : ''}`}
-                  onClick={() => setSmartView('control')}
-                >
-                  <CheckCheck size={14} />
-                  <span>Контроль чистых</span>
-                  <b className="rail-badge">{fmt(controlMeta.total_unflagged)}</b>
-                </button>
+                <div className="rail-group">
+                  <button
+                    type="button"
+                    className={`rail-item ${smartView === 'all' ? 'active' : ''}`}
+                    onClick={() => setSmartView('all')}
+                  >
+                    <ImageIcon size={14} />
+                    <span>Все изображения</span>
+                    <Badge pill mono>
+                      {fmt(items.length)}
+                    </Badge>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rail-item ${smartView === 'flagged' ? 'active' : ''}`}
+                    onClick={() => setSmartView('flagged')}
+                  >
+                    <AlertTriangle size={14} />
+                    <span>Подозрительные</span>
+                    <Badge pill mono tone={counts.flagged ? 'warn' : 'neutral'}>
+                      {fmt(counts.flagged)}
+                    </Badge>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rail-item ${smartView === 'integrity' ? 'active' : ''}`}
+                    onClick={() => setSmartView('integrity')}
+                  >
+                    <Layers3 size={14} />
+                    <span>Битые и дубли</span>
+                    <Badge pill mono tone={counts.integrity ? 'warn' : 'neutral'}>
+                      {fmt(counts.integrity)}
+                    </Badge>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rail-item ${smartView === 'control' ? 'active' : ''}`}
+                    onClick={() => setSmartView('control')}
+                  >
+                    <CheckCheck size={14} />
+                    <span>Контроль чистых</span>
+                    <Badge pill mono>
+                      {fmt(controlMeta.total_unflagged)}
+                    </Badge>
+                  </button>
+                </div>
               </div>
 
               <div className="rail-section">
                 <div className="rail-title">Решения</div>
-                <button
-                  className={`rail-item ${smartView === 'pending' ? 'active' : ''}`}
-                  onClick={() => setSmartView('pending')}
-                >
-                  <Clock3 size={14} />
-                  <span>Ждут решения</span>
-                  <b className={`rail-badge ${counts.pending ? 'danger' : ''}`}>
-                    {fmt(counts.pending)}
-                  </b>
-                </button>
-                <button
-                  className={`rail-item ${smartView === 'confirmed' ? 'active' : ''}`}
-                  onClick={() => setSmartView('confirmed')}
-                >
-                  <Check size={14} />
-                  <span>Подтверждённые</span>
-                  <b className={`rail-badge ${counts.confirmed ? 'ok' : ''}`}>
-                    {fmt(counts.confirmed)}
-                  </b>
-                </button>
-                <button
-                  className={`rail-item ${smartView === 'rejected' ? 'active' : ''}`}
-                  onClick={() => setSmartView('rejected')}
-                >
-                  <X size={14} />
-                  <span>Отклонённые</span>
-                  <b className="rail-badge">{fmt(counts.rejected)}</b>
-                </button>
+                <div className="rail-group">
+                  <button
+                    type="button"
+                    className={`rail-item ${smartView === 'pending' ? 'active' : ''}`}
+                    onClick={() => setSmartView('pending')}
+                  >
+                    <Clock3 size={14} />
+                    <span>Ждут решения</span>
+                    <Badge pill mono tone={counts.pending ? 'danger' : 'neutral'}>
+                      {fmt(counts.pending)}
+                    </Badge>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rail-item ${smartView === 'confirmed' ? 'active' : ''}`}
+                    onClick={() => setSmartView('confirmed')}
+                  >
+                    <Check size={14} />
+                    <span>Подтверждённые</span>
+                    <Badge pill mono tone={counts.confirmed ? 'ok' : 'neutral'}>
+                      {fmt(counts.confirmed)}
+                    </Badge>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rail-item ${smartView === 'rejected' ? 'active' : ''}`}
+                    onClick={() => setSmartView('rejected')}
+                  >
+                    <X size={14} />
+                    <span>Отклонённые</span>
+                    <Badge pill mono>
+                      {fmt(counts.rejected)}
+                    </Badge>
+                  </button>
+                </div>
               </div>
 
               {classesList.length > 0 && (
@@ -1157,26 +1268,35 @@ export default function App() {
                   <div className="rail-title">
                     <span>Классы ({classesList.length})</span>
                     {classFilter !== 'all' && (
-                      <button className="rail-clear" onClick={() => setClassFilter('all')}>
+                      <button
+                        type="button"
+                        className="rail-clear"
+                        onClick={() => setClassFilter('all')}
+                      >
                         Сбросить
                       </button>
                     )}
                   </div>
-                  {classesList.map((c) => (
-                    <button
-                      key={c.name}
-                      className={`rail-item cls-item ${classFilter === c.name ? 'active' : ''}`}
-                      onClick={() => setClassFilter(classFilter === c.name ? 'all' : c.name)}
-                    >
-                      <div className="cls-item-top">
-                        <span>{c.name}</span>
-                        <b className="rail-badge">{fmt(c.count)}</b>
-                      </div>
-                      <div className="cls-bar">
-                        <i style={{ width: `${Math.max(5, c.pct)}%` }} />
-                      </div>
-                    </button>
-                  ))}
+                  <div className="rail-group">
+                    {classesList.map((c) => (
+                      <button
+                        type="button"
+                        key={c.name}
+                        className={`rail-item cls-item ${classFilter === c.name ? 'active' : ''}`}
+                        onClick={() => setClassFilter(classFilter === c.name ? 'all' : c.name)}
+                      >
+                        <div className="cls-item-top">
+                          <span>{c.name}</span>
+                          <Badge pill mono>
+                            {fmt(c.count)}
+                          </Badge>
+                        </div>
+                        <div className="cls-bar">
+                          <i style={{ width: `${Math.max(5, c.pct)}%` }} />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1185,22 +1305,31 @@ export default function App() {
                   <div className="rail-title">
                     <span>Детекторы</span>
                     {detectorFilter !== 'all' && (
-                      <button className="rail-clear" onClick={() => setDetectorFilter('all')}>
+                      <button
+                        type="button"
+                        className="rail-clear"
+                        onClick={() => setDetectorFilter('all')}
+                      >
                         Сбросить
                       </button>
                     )}
                   </div>
-                  {Object.entries(counts.dets).map(([d, cnt]) => (
-                    <button
-                      key={d}
-                      className={`rail-item ${detectorFilter === d ? 'active' : ''}`}
-                      onClick={() => setDetectorFilter(detectorFilter === d ? 'all' : d)}
-                    >
-                      <Sparkles size={13} />
-                      <span>{detName(d)}</span>
-                      <b className="rail-badge">{fmt(cnt)}</b>
-                    </button>
-                  ))}
+                  <div className="rail-group">
+                    {Object.entries(counts.dets).map(([d, cnt]) => (
+                      <button
+                        type="button"
+                        key={d}
+                        className={`rail-item ${detectorFilter === d ? 'active' : ''}`}
+                        onClick={() => setDetectorFilter(detectorFilter === d ? 'all' : d)}
+                      >
+                        <Sparkles size={13} />
+                        <span>{detName(d)}</span>
+                        <Badge pill mono>
+                          {fmt(cnt)}
+                        </Badge>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -1216,71 +1345,88 @@ export default function App() {
                     : 'Служба не подключена'}
                 </span>
               </div>
-              <small>Локально · Read-Only · v{health?.version || '0.3.0'}</small>
+              <small>Локально · Read-Only · v{health?.version || '0.3.1'}</small>
             </div>
           </aside>
 
           {/* ==================== CENTER STAGE ==================== */}
           <section className="stage">
-            {!project ? (
-              <div className="onboard-stage">
-                <div className="onboard-card">
-                  <div className="onboard-icon">
-                    <FolderOpen size={24} />
-                  </div>
-                  <h2>Создайте первый проект аудита</h2>
-                  <p>
-                    SetLens проверит датасет изображений на подменённые метки (Cleanlab), визуальные
-                    выбросы и дубликаты полностью локально без изменения исходных файлов.
-                  </p>
-                  <div className="onboard-actions">
-                    <button className="btn btn-primary" onClick={() => setNewModal(true)}>
-                      <Plus size={15} /> Создать проект
-                    </button>
-                  </div>
+            {loadingProjects ? (
+              <div className="stage-scroll">
+                <div className="photo-grid" aria-busy="true" aria-label="Загрузка проектов">
+                  {Array.from({ length: 8 }).map((_, idx) => (
+                    <div className="tile-skeleton" key={idx}>
+                      <div className="tile-skeleton__thumb" />
+                      <div className="tile-skeleton__body">
+                        <Skeleton height={13} width="72%" />
+                        <Skeleton height={11} width="48%" />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            ) : !hasDataset ? (
+            ) : !project ? (
               <div className="onboard-stage">
-                <div className="onboard-card">
-                  <div className="onboard-icon">
-                    <FolderOpen size={24} />
-                  </div>
-                  <h2>Подключите папку с датасетом</h2>
-                  <p>
-                    Выберите папку со структурой классов или файлом <code>labels.csv</code> —
-                    SetLens автоматически просканирует файлы и сразу запустит поиск подменённых
-                    меток и аномалий.
-                  </p>
-                  <div className="onboard-path">
-                    <input
-                      value={datasetPath}
-                      onChange={(e) => setDatasetPath(e.target.value)}
-                      placeholder="D:\datasets\my-images"
-                      onKeyDown={(e) => e.key === 'Enter' && runOneClickCheck()}
-                    />
-                    {hasDesktopBridge && (
-                      <button
-                        className="btn btn-ghost"
-                        onClick={() => pickFolderAndCheck(false)}
-                      >
-                        Обзор…
-                      </button>
-                    )}
-                  </div>
-                  <div className="onboard-actions">
-                    <button
-                      className="btn btn-primary"
-                      disabled={isRunning || !datasetPath.trim()}
-                      onClick={() => runOneClickCheck()}
-                    >
-                      <Play size={14} /> Загрузить и проверить
-                    </button>
-                  </div>
-                  <div className="onboard-hint">
-                    Режим «только чтение» · Поддерживаются JPG, PNG, BMP, WEBP, TIFF
-                  </div>
-                </div>
+                <EmptyState
+                  icon={<FolderOpen size={22} />}
+                  title="Создайте первый проект аудита"
+                  description="SetLens проверит датасет изображений на подменённые метки (Cleanlab), визуальные выбросы и дубликаты локально без изменения исходных файлов."
+                  action={
+                    <Button variant="primary" size="lg" onClick={() => setNewModal(true)}>
+                      <Plus size={15} /> Создать проект
+                    </Button>
+                  }
+                />
+              </div>
+            ) : !hasDataset && !loadingProject ? (
+              <div className="onboard-stage">
+                <EmptyState
+                  icon={<FolderOpen size={22} />}
+                  title="Подключите папку с датасетом"
+                  description={
+                    <>
+                      Укажите папку с подпапками классов или файлом <code>labels.csv</code> —
+                      SetLens просканирует снимки и сразу запустит поиск подменённых меток и
+                      аномалий.
+                    </>
+                  }
+                  action={
+                    <div style={{ width: '100%' }}>
+                      <div className="onboard-path">
+                        <Input
+                          mono
+                          value={datasetPath}
+                          onChange={(e) => setDatasetPath(e.target.value)}
+                          placeholder="D:\datasets\my-images"
+                          onKeyDown={(e) => e.key === 'Enter' && runOneClickCheck()}
+                        />
+                        {hasDesktopBridge && (
+                          <Button
+                            variant="secondary"
+                            size="lg"
+                            onClick={() => pickFolderAndCheck(false)}
+                          >
+                            Обзор…
+                          </Button>
+                        )}
+                      </div>
+                      <div className="ui-empty__action">
+                        <Button
+                          variant="primary"
+                          size="lg"
+                          loading={scanning}
+                          disabled={isRunning || !datasetPath.trim()}
+                          onClick={() => runOneClickCheck()}
+                        >
+                          <Play size={14} /> Загрузить и проверить
+                        </Button>
+                      </div>
+                      <div className="onboard-hint">
+                        Режим «только чтение» · Поддерживаются JPG, PNG, BMP, WEBP, TIFF
+                      </div>
+                    </div>
+                  }
+                />
               </div>
             ) : (
               <>
@@ -1293,32 +1439,29 @@ export default function App() {
                       placeholder="Поиск файла, класса или прогноза…"
                     />
                     {query && (
-                      <button onClick={() => setQuery('')} title="Очистить">
+                      <button
+                        type="button"
+                        className="search-clear"
+                        onClick={() => setQuery('')}
+                        title="Очистить поиск"
+                        aria-label="Очистить поиск"
+                      >
                         <X size={13} />
                       </button>
                     )}
                   </div>
 
-                  <div className="seg-group" aria-label="Фильтр по риску">
-                    <button
-                      className={`seg-btn ${riskFilter === 'all' ? 'active' : ''}`}
-                      onClick={() => setRiskFilter('all')}
-                    >
-                      Все
-                    </button>
-                    <button
-                      className={`seg-btn ${riskFilter === 'high' ? 'active' : ''}`}
-                      onClick={() => setRiskFilter('high')}
-                    >
-                      ≥75%
-                    </button>
-                    <button
-                      className={`seg-btn ${riskFilter === 'mid' ? 'active' : ''}`}
-                      onClick={() => setRiskFilter('mid')}
-                    >
-                      45–74%
-                    </button>
-                  </div>
+                  <Tabs
+                    ariaLabel="Фильтр по риску"
+                    size="sm"
+                    value={riskFilter}
+                    onChange={setRiskFilter}
+                    options={[
+                      { value: 'all', label: 'Все' },
+                      { value: 'high', label: '≥75%' },
+                      { value: 'mid', label: '45–74%' },
+                    ]}
+                  />
 
                   <select
                     className="stage-select"
@@ -1332,40 +1475,36 @@ export default function App() {
                     <option value="status">Статус</option>
                   </select>
 
-                  <div className="seg-group" aria-label="Вид отображения">
-                    <button
-                      className={`seg-btn ${viewMode === 'grid' ? 'active' : ''}`}
-                      onClick={() => setViewMode('grid')}
-                      title="Визуальная галерея"
-                    >
-                      <Grid2x2 size={14} />
-                    </button>
-                    <button
-                      className={`seg-btn ${viewMode === 'table' ? 'active' : ''}`}
-                      onClick={() => setViewMode('table')}
-                      title="Компактная таблица"
-                    >
-                      <List size={14} />
-                    </button>
-                  </div>
+                  <Tabs
+                    ariaLabel="Вид отображения"
+                    size="sm"
+                    value={viewMode}
+                    onChange={setViewMode}
+                    options={[
+                      { value: 'grid', label: <Grid2x2 size={14} />, title: 'Визуальная галерея' },
+                      { value: 'table', label: <List size={14} />, title: 'Компактная таблица' },
+                    ]}
+                  />
 
                   {smartView === 'control' && (
-                    <button
-                      className="btn btn-ghost btn-sm"
+                    <Button
+                      variant="secondary"
+                      size="sm"
                       onClick={() => project && loadControlSample(project.id, controlMeta.seed + 1)}
                     >
                       <RefreshCw size={12} /> Новая выборка
-                    </button>
+                    </Button>
                   )}
 
                   {filteredItems.length > 0 && (
-                    <button
-                      className="btn btn-ghost btn-sm"
+                    <Button
+                      variant="secondary"
+                      size="sm"
                       onClick={() => setFocusMode(true)}
                       title="Открыть полноэкранный режим последовательного разбора"
                     >
                       <Maximize2 size={12} /> Разбор
-                    </button>
+                    </Button>
                   )}
 
                   <span className="stage-count">{fmt(filteredItems.length)}</span>
@@ -1374,22 +1513,52 @@ export default function App() {
                 {activeFilters.length > 0 && (
                   <div className="chips-bar">
                     {activeFilters.map((f) => (
-                      <button key={f.key} className="chip" onClick={f.clear}>
+                      <button type="button" key={f.key} className="chip" onClick={f.clear}>
                         <span>{f.label}</span>
                         <X size={11} />
                       </button>
                     ))}
-                    <button className="chips-clear" onClick={clearFilters}>
+                    <button type="button" className="chips-clear" onClick={clearFilters}>
                       Сбросить всё
                     </button>
                   </div>
                 )}
 
                 <div className="stage-scroll">
-                  {!visibleItems.length ? (
-                    <div className="empty-stage">
-                      <b>Нет изображений по выбранным фильтрам</b>
-                      Попробуйте переключить выборку слева или сбросить фильтры.
+                  {loadingProject && !items.length ? (
+                    <div className="photo-grid" aria-busy="true" aria-label="Загрузка изображений">
+                      {Array.from({ length: 12 }).map((_, idx) => (
+                        <div className="tile-skeleton" key={idx}>
+                          <div className="tile-skeleton__thumb" />
+                          <div className="tile-skeleton__body">
+                            <Skeleton height={13} width="72%" />
+                            <Skeleton height={11} width="48%" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : !visibleItems.length ? (
+                    <div className="empty-stage-wrap">
+                      <EmptyState
+                        subtle
+                        title="Нет изображений по выбранным условиям"
+                        description="Переключите выборку в левом меню или сбросьте активные фильтры поиска."
+                        action={
+                          activeFilters.length > 0 ? (
+                            <Button variant="secondary" size="md" onClick={clearFilters}>
+                              Сбросить фильтры
+                            </Button>
+                          ) : smartView !== 'all' ? (
+                            <Button
+                              variant="secondary"
+                              size="md"
+                              onClick={() => setSmartView('all')}
+                            >
+                              Показать все изображения
+                            </Button>
+                          ) : undefined
+                        }
+                      />
                     </div>
                   ) : viewMode === 'grid' ? (
                     <div className="photo-grid">
@@ -1398,7 +1567,8 @@ export default function App() {
                         const tier = riskTier(i.risk)
                         const pct = i.risk != null ? Math.round(i.risk * 100) : null
                         return (
-                          <div
+                          <button
+                            type="button"
                             key={i.id}
                             className={`photo-tile ${isSel ? 'selected' : ''}`}
                             onClick={() => {
@@ -1452,7 +1622,7 @@ export default function App() {
                                 )}
                               </div>
                             </div>
-                          </div>
+                          </button>
                         )
                       })}
                     </div>
@@ -1461,11 +1631,11 @@ export default function App() {
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>ФАЙЛ</th>
-                            <th>МЕТКА / ПРОГНОЗ</th>
-                            <th>ПРИЧИНА</th>
-                            <th>РИСК</th>
-                            <th>СТАТУС</th>
+                            <th>Файл</th>
+                            <th>Метка и прогноз</th>
+                            <th>Причина</th>
+                            <th>Риск</th>
+                            <th>Статус</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1506,13 +1676,13 @@ export default function App() {
                                 </td>
                                 <td>
                                   <div className="tile-class-line">
-                                    <span style={{ color: 'var(--ink)' }}>{i.class_name}</span>
+                                    <span className="tbl-class-name">{i.class_name}</span>
                                     {i.predicted_label && i.predicted_label !== i.class_name && (
                                       <span className="tile-pred">→ {i.predicted_label}</span>
                                     )}
                                   </div>
                                 </td>
-                                <td style={{ maxWidth: 260 }}>
+                                <td>
                                   {i.reasons_list?.[0] ||
                                     i.reasons ||
                                     (i.validation_status === 'corrupt'
@@ -1527,11 +1697,9 @@ export default function App() {
                                   )}
                                 </td>
                                 <td>
-                                  <span
-                                    className={`status-pill ${i.review_status || i.validation_status}`}
-                                  >
+                                  <Badge tone={statusTone(i.review_status || i.validation_status)}>
                                     {STATUS_LABELS[i.review_status || i.validation_status] || '—'}
-                                  </span>
+                                  </Badge>
                                 </td>
                               </tr>
                             )
@@ -1543,23 +1711,25 @@ export default function App() {
 
                   {totalPages > 1 && (
                     <div className="pager-bar">
-                      <button
-                        className="btn btn-ghost btn-sm"
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         disabled={safePage === 0}
                         onClick={() => setPageIdx(safePage - 1)}
                       >
                         <ArrowLeft size={13} /> Назад
-                      </button>
+                      </Button>
                       <span>
                         {safePage + 1} / {totalPages}
                       </span>
-                      <button
-                        className="btn btn-ghost btn-sm"
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         disabled={safePage >= totalPages - 1}
                         onClick={() => setPageIdx(safePage + 1)}
                       >
                         Вперёд <ArrowRight size={13} />
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -1570,28 +1740,27 @@ export default function App() {
           {/* ==================== RIGHT INSPECTOR PANE ==================== */}
           <aside className="inspector">
             <div className="insp-tabs">
-              <div className="seg-group">
-                <button
-                  className={`seg-btn ${inspTab === 'item' ? 'active' : ''}`}
-                  onClick={() => setInspTab('item')}
-                >
-                  Инспектор
-                </button>
-                <button
-                  className={`seg-btn ${inspTab === 'summary' ? 'active' : ''}`}
-                  onClick={() => setInspTab('summary')}
-                >
-                  Сводка
-                </button>
-              </div>
+              <Tabs
+                ariaLabel="Вкладки инспектора"
+                size="sm"
+                value={inspTab}
+                onChange={setInspTab}
+                options={[
+                  { value: 'item', label: 'Инспектор' },
+                  { value: 'summary', label: 'Сводка' },
+                ]}
+              />
               {project && (
-                <button
-                  className="btn-icon btn-sm"
+                <Button
+                  variant="icon"
+                  size="sm"
+                  loading={loadingProject}
                   title="Обновить данные"
+                  aria-label="Обновить данные проекта"
                   onClick={() => loadProject(project)}
                 >
-                  <RefreshCw size={12} />
-                </button>
+                  {!loadingProject && <RefreshCw size={12} />}
+                </Button>
               )}
             </div>
 
@@ -1630,10 +1799,10 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="summary-block">
+                  <Card density="compact">
                     <div className="summary-block-title">
                       <span>Профиль сигналов</span>
-                      <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
+                      <span className="summary-count-mono">
                         {fmt(counts.high + counts.mid + counts.low)}
                       </span>
                     </div>
@@ -1664,53 +1833,57 @@ export default function App() {
                       )}
                     </div>
                     <div className="mini-legend">
-                      <span style={{ color: '#f87171' }}>≥75%: {fmt(counts.high)}</span>
-                      <span style={{ color: '#fbbf24' }}>45–74%: {fmt(counts.mid)}</span>
-                      <span style={{ color: '#60a5fa' }}>&lt;45%: {fmt(counts.low)}</span>
+                      <span className="legend-high">≥75%: {fmt(counts.high)}</span>
+                      <span className="legend-mid">45–74%: {fmt(counts.mid)}</span>
+                      <span className="legend-low">&lt;45%: {fmt(counts.low)}</span>
                     </div>
-                  </div>
+                  </Card>
 
-                  <div className="summary-block">
+                  <Card density="compact">
                     <div className="summary-block-title">
                       <span>Папка датасета (Read-Only)</span>
-                      <button className="rail-clear" onClick={() => setParamsModal(true)}>
+                      <button
+                        type="button"
+                        className="rail-clear"
+                        onClick={() => setParamsModal(true)}
+                      >
                         Изменить
                       </button>
                     </div>
                     <div className="path-chip">{project?.dataset_path || 'Не выбрана'}</div>
-                  </div>
+                  </Card>
 
                   {runs.length > 0 && (
-                    <div className="summary-block">
+                    <Card density="compact">
                       <div className="summary-block-title">
                         <span>Последние запуски</span>
-                        <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
-                          {runs.length}
-                        </span>
+                        <span className="summary-count-mono">{runs.length}</span>
                       </div>
                       {runs.slice(0, 5).map((r) => (
                         <div className="run-history-item" key={r.id}>
                           <span>{new Date(r.started_at).toLocaleString('ru-RU')}</span>
-                          <span style={{ fontFamily: 'var(--font-mono)' }}>
+                          <span className="run-history-meta">
                             {fmt(r.findings_count)} сигн. · {r.duration ? `${r.duration.toFixed(1)}с` : '—'}
                           </span>
                         </div>
                       ))}
-                    </div>
+                    </Card>
                   )}
 
                   {summary?.scan_issues?.length > 0 && (
-                    <div className="summary-block">
+                    <Card density="compact">
                       <div className="summary-block-title">
                         <span>Проблемы сканирования</span>
-                        <span style={{ color: '#f87171' }}>{summary.scan_issues.length}</span>
+                        <Badge tone="danger" mono>
+                          {summary.scan_issues.length}
+                        </Badge>
                       </div>
                       {summary.scan_issues.slice(0, 6).map((iss: any, idx: number) => (
                         <div className="path-chip" key={idx}>
                           {iss.item_path} — {iss.detail}
                         </div>
                       ))}
-                    </div>
+                    </Card>
                   )}
                 </>
               )}
@@ -1731,7 +1904,12 @@ export default function App() {
                   Выход
                 </small>
               </div>
-              <button className="btn-icon" onClick={() => setFocusMode(false)}>
+              <button
+                type="button"
+                className="lightbox-close"
+                onClick={() => setFocusMode(false)}
+                aria-label="Закрыть режим разбора"
+              >
                 <X size={16} />
               </button>
             </div>
@@ -1762,7 +1940,7 @@ export default function App() {
           className="backdrop"
           onMouseDown={(e) => e.target === e.currentTarget && setLightboxItem(null)}
         >
-          <div className="lightbox-box" role="dialog" aria-modal="true" aria-label="Режим разбора очереди">
+          <div className="lightbox-box" role="dialog" aria-modal="true" aria-label="Просмотр изображения">
             <div className="lightbox-head">
               <div>
                 <b>{lightboxItem.file_name}</b>
@@ -1771,7 +1949,12 @@ export default function App() {
                   {lightboxItem.height || '?'} · {fmtSize(lightboxItem.size)}
                 </small>
               </div>
-              <button className="btn-icon" onClick={() => setLightboxItem(null)}>
+              <button
+                type="button"
+                className="lightbox-close"
+                onClick={() => setLightboxItem(null)}
+                aria-label="Закрыть просмотр"
+              >
                 <X size={16} />
               </button>
             </div>
@@ -1791,9 +1974,9 @@ export default function App() {
           <div className="modal-box" role="dialog" aria-modal="true">
             <div className="modal-head">
               <h2>Новый проект</h2>
-              <button className="btn-icon" onClick={() => setNewModal(false)}>
+              <Button variant="icon" size="md" onClick={() => setNewModal(false)} aria-label="Закрыть">
                 <X size={16} />
-              </button>
+              </Button>
             </div>
             <label className="field">
               Название проекта
@@ -1814,8 +1997,9 @@ export default function App() {
                   placeholder="D:\datasets\my-images"
                 />
                 {hasDesktopBridge && (
-                  <button
-                    className="btn btn-ghost"
+                  <Button
+                    variant="secondary"
+                    size="lg"
                     onClick={async () => {
                       const p = await window.pywebview?.api?.pick_folder?.()
                       if (p) {
@@ -1828,21 +2012,23 @@ export default function App() {
                     }}
                   >
                     Обзор…
-                  </button>
+                  </Button>
                 )}
               </div>
             </label>
             <div className="modal-footer">
-              <button className="btn btn-ghost" onClick={() => setNewModal(false)}>
+              <Button variant="secondary" size="md" onClick={() => setNewModal(false)}>
                 Отмена
-              </button>
-              <button
-                className="btn btn-primary"
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                loading={creatingProject}
                 disabled={!newName.trim()}
                 onClick={createProject}
               >
                 {newPath.trim() ? 'Создать и проверить' : 'Создать проект'}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -1857,9 +2043,9 @@ export default function App() {
           <div className="modal-box" role="dialog" aria-modal="true">
             <div className="modal-head">
               <h2>Параметры проверки и проекта</h2>
-              <button className="btn-icon" onClick={() => setParamsModal(false)}>
+              <Button variant="icon" size="md" onClick={() => setParamsModal(false)} aria-label="Закрыть">
                 <X size={16} />
-              </button>
+              </Button>
             </div>
 
             <label className="field">
@@ -1871,12 +2057,13 @@ export default function App() {
                   placeholder="D:\datasets\my-images"
                 />
                 {hasDesktopBridge && (
-                  <button
-                    className="btn btn-ghost"
+                  <Button
+                    variant="secondary"
+                    size="lg"
                     onClick={() => pickFolderAndCheck(false)}
                   >
                     Обзор…
-                  </button>
+                  </Button>
                 )}
               </div>
             </label>
@@ -1955,17 +2142,18 @@ export default function App() {
                 <b>Удалить проект «{project.name}»</b>
                 <small>Удалит только метаданные в SQLite. Папка датасета не затрагивается.</small>
               </div>
-              <button className="btn btn-danger btn-sm" onClick={removeProject}>
+              <Button variant="danger" size="sm" onClick={removeProject}>
                 <Trash2 size={13} /> Удалить
-              </button>
+              </Button>
             </div>
 
             <div className="modal-footer">
-              <button className="btn btn-ghost" onClick={() => setParamsModal(false)}>
+              <Button variant="secondary" size="md" onClick={() => setParamsModal(false)}>
                 Закрыть
-              </button>
-              <button
-                className="btn btn-primary"
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
                 disabled={isRunning || !detectors.length || !datasetPath.trim()}
                 onClick={() => {
                   setParamsModal(false)
@@ -1973,7 +2161,7 @@ export default function App() {
                 }}
               >
                 <Play size={13} /> Применить и проверить
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -1984,6 +2172,9 @@ export default function App() {
         <div className={`toast ${error ? 'err' : ''}`}>
           <span>{error || message}</span>
           <button
+            type="button"
+            className="toast-close"
+            aria-label="Закрыть уведомление"
             onClick={() => {
               setMessage('')
               setError('')

@@ -90,27 +90,6 @@
   --t-fast: 130ms;
   --t-med: 200ms;
 
-  /* Временные алиасы для совместимости theme.css до завершения Этапа 2 */
-  --bg-floor: var(--bg-canvas);
-  --bg-rail: var(--bg-sidebar);
-  --bg-bar: var(--bg-sidebar);
-  --bg-surface: var(--bg-card);
-  --bg-elevated: var(--bg-subtle);
-  --line: var(--border);
-  --line-strong: var(--border-strong);
-  --ink: var(--text-primary);
-  --ink-2: var(--text-secondary);
-  --ink-3: var(--text-muted);
-  --accent-line: var(--accent-border);
-  --ok-line: var(--ok-border);
-  --warn-line: var(--warn-border);
-  --danger-line: var(--danger-border);
-  --r-xs: var(--radius-xs);
-  --r-sm: var(--radius-sm);
-  --r-md: var(--radius-md);
-  --r-lg: var(--radius-lg);
-  --shadow-pop: var(--shadow-modal);
-
   color-scheme: light;
   font-family: var(--font-sans);
   font-size: 13.5px;
