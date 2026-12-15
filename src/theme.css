@@ -164,7 +164,7 @@
 /* ==================== TRI-PANE WORKSPACE ==================== */
 .workspace {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr) 372px;
+  grid-template-columns: 268px minmax(0, 1fr) 372px;
   min-height: 0;
   overflow: hidden;
 }
@@ -264,12 +264,20 @@
   color: var(--accent);
 }
 
-.rail-item > span {
-  flex: 1;
+.rail-item > span:not(.ui-badge) {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rail-item .ui-badge {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 24px;
+  justify-content: center;
+  text-align: center;
 }
 
 /* Class row with micro proportion bar */
@@ -287,8 +295,8 @@
   gap: 6px;
 }
 
-.cls-item-top span {
-  flex: 1;
+.cls-item-top > span:not(.ui-badge) {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1752,7 +1760,7 @@ kbd {
   .soon-tag { display: none; }
   .proj-picker { max-width: 185px; }
   .proj-picker select { min-width: 85px; max-width: 140px; }
-  .workspace { grid-template-columns: 224px minmax(0, 1fr) 338px; }
+  .workspace { grid-template-columns: 248px minmax(0, 1fr) 338px; }
   .stage-bar { gap: 6px; padding: 8px 12px; }
   .stage-scroll { padding: 12px 14px; }
 }

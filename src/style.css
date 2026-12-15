@@ -5,12 +5,12 @@
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
 
   /* ==================== ПОВЕРХНОСТИ (Лён) ==================== */
-  --bg-canvas: #F2F0EB;
-  --bg-sidebar: #F8F7F3;
-  --bg-card: #FFFFFF;
-  --bg-subtle: #EAE7DF;
-  --bg-hover: #F5F3EE;
-  --bg-active-nav: #FFFFFF;
+  --bg-canvas: #E7E4DC;
+  --bg-sidebar: #F0EDE6;
+  --bg-card: #FAF9F6;
+  --bg-subtle: #E1DDD3;
+  --bg-hover: #ECE8DF;
+  --bg-active-nav: #FAF9F6;
 
   /* ==================== НЕЙТРАЛЬНЫЙ ПРОСМОТРЩИК ФОТО (R = G = B) ==================== */
   --bg-viewer-stage: #181818;
@@ -21,9 +21,9 @@
   --bg-media-matte: #E6E6E6;
 
   /* ==================== ГРАНИЦЫ (1px Hairlines) ==================== */
-  --border: #DEDAD1;
-  --border-strong: #C4BEB1;
-  --border-subtle: #ECE9E2;
+  --border: #D3CEC3;
+  --border-strong: #B8B1A3;
+  --border-subtle: #E5E0D6;
 
   /* ==================== ТЕКСТ ==================== */
   --text-primary: #1C232B;
@@ -60,8 +60,8 @@
   --ok-text: #1B5E3C;
   --ok-soft-hover: #D8EFE2;
 
-  --neutral-soft: #EFECE6;
-  --neutral-border: #D9D4C9;
+  --neutral-soft: #E8E4DC;
+  --neutral-border: #D1CBC0;
   --neutral-text: #4F5863;
 
   /* ==================== РАДИУСЫ (Иерархия) ==================== */

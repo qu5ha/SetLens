@@ -1743,10 +1743,15 @@ export default function App() {
               <Tabs
                 ariaLabel="Вкладки инспектора"
                 size="sm"
-                value={inspTab}
+                value={activeItem ? inspTab : 'summary'}
                 onChange={setInspTab}
                 options={[
-                  { value: 'item', label: 'Инспектор' },
+                  {
+                    value: 'item',
+                    label: 'Инспектор',
+                    disabled: !activeItem,
+                    title: !activeItem ? 'Выберите снимок для просмотра деталей' : undefined,
+                  },
                   { value: 'summary', label: 'Сводка' },
                 ]}
               />
@@ -1783,7 +1788,7 @@ export default function App() {
                       <strong>{fmt(summary?.reviews?.confirmed)}</strong>
                     </div>
                     <div className={`stat-card ${summary?.images?.corrupt ? 'danger' : ''}`}>
-                      <span>Битых / Дубли</span>
+                      <span>Битые / Дубли</span>
                       <strong>
                         {fmt(summary?.images?.corrupt)} / {fmt(summary?.images?.duplicates)}
                       </strong>
