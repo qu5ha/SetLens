@@ -9,6 +9,11 @@ const FALLBACK_MODULES: DetectorModule[] = [
     description: 'ResNet18 224×224 + L2Norm + 5-fold OOF LogisticRegression.',
   },
   {
+    id: 'ood',
+    name: 'Вне тематики (Deep k-NN OOD)',
+    description: 'Двойное косинусное расстояние k-NN для чужеродных изображений.',
+  },
+  {
     id: 'visual_anomaly',
     name: 'Визуальные аномалии (Isolation Forest)',
     description: 'Поиск статистических выбросов внутри классов (z ≥ 2.2).',

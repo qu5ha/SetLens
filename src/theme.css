@@ -697,6 +697,10 @@
   text-overflow: ellipsis;
 }
 
+.tile-pred.ood {
+  color: var(--danger-text);
+}
+
 /* Skeleton tile for loading state */
 .tile-skeleton {
   border-radius: var(--radius-md);
@@ -1034,6 +1038,10 @@
   color: var(--warn-text);
 }
 
+.diff-col.ood b {
+  color: var(--danger-text);
+}
+
 .risk-row {
   display: flex;
   align-items: center;
@@ -1095,6 +1103,12 @@
   font-size: 12px;
   color: var(--warn-text);
   line-height: 1.45;
+}
+
+.signal-card.danger {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
 }
 
 .signal-card.neutral {
@@ -1580,6 +1594,32 @@ kbd {
 }
 
 /* Strictly achromatic R = G = B stage around photos in Lightbox and Focus Mode */
+.viewer-title-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.viewer-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viewer-ood-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--danger-solid);
+  color: var(--solid-ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .lightbox-canvas {
   flex: 1;
   min-height: 0;
@@ -1698,6 +1738,7 @@ kbd {
   .proj-picker { max-width: 185px; }
   .proj-picker select { min-width: 85px; max-width: 140px; }
   .workspace { grid-template-columns: 248px minmax(0, 1fr) 338px; }
+  .rail-item { font-size: 12.5px; gap: 6px; padding: 4px 7px; }
   .stage-bar { gap: 6px; padding: 8px 12px; }
   .stage-scroll { padding: 12px 14px; }
 }

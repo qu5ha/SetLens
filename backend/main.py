@@ -42,8 +42,9 @@ from backend.features import (
     extract_embeddings,
     is_onnx_available,
 )
+from backend.ood import detect_ood
 
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_ROOT = bundle_root()
 DIST_DIR = BUNDLE_ROOT / "dist"
@@ -63,11 +64,12 @@ DB_PATH = DATA_DIR / "setlens.sqlite3"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 DETECTOR_WEIGHTS = {
     "integrity": 0.60,
+    "ood": 0.60,
     "label_quality": 0.55,
     "visual_anomaly": 0.30,
     "duplicates": 0.15,
 }
-ALLOWED_DETECTORS = {"label_quality", "visual_anomaly", "duplicates"}
+ALLOWED_DETECTORS = {"label_quality", "ood", "visual_anomaly", "duplicates"}
 
 
 @asynccontextmanager
@@ -247,7 +249,7 @@ class ReviewIn(BaseModel):
 
 
 class AnalysisIn(BaseModel):
-    detectors: list[str] = ["label_quality", "visual_anomaly", "duplicates"]
+    detectors: list[str] = ["label_quality", "ood", "visual_anomaly", "duplicates"]
     contamination: float = Field(default=0.05, ge=0.005, le=0.5)
     cv_folds: int = Field(default=5, ge=2, le=10)
 
@@ -636,7 +638,7 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
             raise ValueError("Нет целых изображений для анализа. Сначала выполните проверку датасета.")
 
         detectors = config["detectors"]
-        need_embeddings = any(d in detectors for d in ("label_quality", "visual_anomaly"))
+        need_embeddings = any(d in detectors for d in ("label_quality", "visual_anomaly", "ood"))
         detections: list[tuple[int, str, float, str, dict[str, Any]]] = []
         extractor_name = "none"
         cv_folds_used = 0
@@ -815,6 +817,14 @@ def analyze_job(pid: str, run_id: str, config: dict[str, Any], cancel_event: thr
                                 },
                             )
                         )
+
+        if cancel_event.is_set():
+            raise InterruptedError("Анализ отменён пользователем")
+
+        # 2.5. Out-of-distribution detection (Deep k-NN OOD on L2-normalized ResNet18 embeddings)
+        if "ood" in detectors and len(id_to_idx) >= 3:
+            _update_job(run_id, stage="Поиск чужеродных изображений (Deep k-NN OOD)", progress=86)
+            detections.extend(detect_ood(valid_only, id_to_idx, X, extractor_name))
 
         if cancel_event.is_set():
             raise InterruptedError("Анализ отменён пользователем")
@@ -1049,8 +1059,20 @@ def _query_images(
     items = rows(
         f"""
         SELECT i.*,
-          SUM(CASE d.detector_name WHEN 'integrity' THEN d.score*0.60 WHEN 'label_quality' THEN d.score*0.55 WHEN 'visual_anomaly' THEN d.score*0.30 WHEN 'duplicates' THEN d.score*0.15 ELSE 0 END)
-            / NULLIF(SUM(CASE d.detector_name WHEN 'integrity' THEN 0.60 WHEN 'label_quality' THEN 0.55 WHEN 'visual_anomaly' THEN 0.30 WHEN 'duplicates' THEN 0.15 ELSE 0 END), 0) risk,
+          CASE
+            WHEN MAX(CASE WHEN d.detector_name='ood' THEN d.score END) IS NOT NULL THEN
+              MAX(
+                COALESCE(
+                  SUM(CASE d.detector_name WHEN 'integrity' THEN d.score*0.60 WHEN 'ood' THEN d.score*0.60 WHEN 'label_quality' THEN d.score*0.55 WHEN 'visual_anomaly' THEN d.score*0.30 WHEN 'duplicates' THEN d.score*0.15 ELSE 0 END)
+                    / NULLIF(SUM(CASE d.detector_name WHEN 'integrity' THEN 0.60 WHEN 'ood' THEN 0.60 WHEN 'label_quality' THEN 0.55 WHEN 'visual_anomaly' THEN 0.30 WHEN 'duplicates' THEN 0.15 ELSE 0 END), 0),
+                  0
+                ),
+                MAX(CASE WHEN d.detector_name='ood' THEN d.score END)
+              )
+            ELSE
+              SUM(CASE d.detector_name WHEN 'integrity' THEN d.score*0.60 WHEN 'ood' THEN d.score*0.60 WHEN 'label_quality' THEN d.score*0.55 WHEN 'visual_anomaly' THEN d.score*0.30 WHEN 'duplicates' THEN d.score*0.15 ELSE 0 END)
+                / NULLIF(SUM(CASE d.detector_name WHEN 'integrity' THEN 0.60 WHEN 'ood' THEN 0.60 WHEN 'label_quality' THEN 0.55 WHEN 'visual_anomaly' THEN 0.30 WHEN 'duplicates' THEN 0.15 ELSE 0 END), 0)
+          END risk,
           GROUP_CONCAT(DISTINCT d.detector_name) detectors,
           GROUP_CONCAT(DISTINCT d.reason) reasons,
           rv.status review_status,
@@ -1111,6 +1133,18 @@ def _query_images(
                 it["predicted_prob"] = None
                 it["given_prob"] = None
                 it["self_confidence"] = None
+            ood = next((d for d in details if d["detector_name"] == "ood"), None)
+            if ood:
+                ood_meta = ood.get("metadata") or {}
+                it["is_ood"] = True
+                it["ood_score"] = ood.get("score")
+                it["ood_z_global"] = ood_meta.get("z_global")
+                it["ood_z_class"] = ood_meta.get("z_class")
+            else:
+                it["is_ood"] = False
+                it["ood_score"] = None
+                it["ood_z_global"] = None
+                it["ood_z_class"] = None
 
     return items, total
 
@@ -1173,6 +1207,10 @@ def control_sample(pid: str, size: int = 12, seed: int = 42):
         it["predicted_prob"] = None
         it["given_prob"] = None
         it["self_confidence"] = None
+        it["is_ood"] = False
+        it["ood_score"] = None
+        it["ood_z_global"] = None
+        it["ood_z_class"] = None
     return {"total_unflagged": len(unflagged), "seed": seed, "items": sample}
 
 
@@ -1241,6 +1279,10 @@ def report_csv(pid: str):
         "class_name",
         "validation_status",
         "risk",
+        "is_ood",
+        "ood_score",
+        "ood_z_global",
+        "ood_z_class",
         "predicted_label",
         "self_confidence",
         "detectors",
@@ -1385,7 +1427,9 @@ def report_pdf(pid: str):
             fname = str(it.get("file_path") or it.get("file_name") or "")[-32:]
             cls_str = str(it.get("class_name") or "")
             pred_lbl = it.get("predicted_label")
-            if pred_lbl and pred_lbl != cls_str:
+            if it.get("is_ood"):
+                cls_str = f"{cls_str} -> вне тематики (OOD)"
+            elif pred_lbl and pred_lbl != cls_str:
                 cls_str = f"{cls_str} -> {pred_lbl}"
             risk_val = it.get("risk")
             risk_str = f"{round(risk_val * 100)}%" if risk_val is not None else "—"
@@ -1525,6 +1569,14 @@ def modules(pid: str):
             "state": "available",
             "description": f"5-кратная стратифицированная кросс-валидация (out-of-fold) и библиотека Cleanlab для выявления несоответствия изображения назначенному классу. {extractor_note}.",
             "limitations": "Ориентирован на подмену меток (Label-Flip); не выявляет скрытые backdoor-триггеры и clean-label атаки. Кандидат требует выборочной проверки.",
+        },
+        {
+            "id": "ood",
+            "name": "Вне тематики (Deep k-NN OOD)",
+            "version": "0.1",
+            "state": "available",
+            "description": f"Двойное косинусное расстояние k-NN (глобальное по всем классам и внутри своего класса) по L2-эмбеддингам ResNet18 для выявления чужеродных изображений. {extractor_note}.",
+            "limitations": "Для классов с менее чем 3 снимками внутриклассовая оценка пропускается; редкие ракурсы требуют проверки аудитором.",
         },
         {
             "id": "visual_anomaly",

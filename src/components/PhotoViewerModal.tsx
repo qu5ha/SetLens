@@ -24,7 +24,13 @@ export function PhotoViewerModal({
 
   const isFocus = mode === 'focus'
   const specs = formatItemSpecs(item)
-  const title = isFocus ? `Режим разбора очереди · ${item.file_name}` : item.file_name
+  const titleText = isFocus ? `Режим разбора очереди · ${item.file_name}` : item.file_name
+  const title = (
+    <span className="viewer-title-row">
+      <span className="viewer-title-text">{titleText}</span>
+      {item.is_ood && <span className="viewer-ood-tag">→ вне тематики (OOD)</span>}
+    </span>
+  )
   const subtitle = isFocus
     ? '1 — Проблема · 2 — В порядке · 3 — Отложить · ←/→ — Навигация · Esc — Выход'
     : `${item.file_path} · ${specs}`

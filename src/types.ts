@@ -35,6 +35,10 @@ export type Item = {
   predicted_prob?: number | null
   given_prob?: number | null
   self_confidence?: number | null
+  is_ood?: boolean
+  ood_score?: number | null
+  ood_z_global?: number | null
+  ood_z_class?: number | null
   review_status: string | null
   review_reason: string | null
   review_comment?: string | null

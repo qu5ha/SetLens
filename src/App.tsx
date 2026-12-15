@@ -88,6 +88,7 @@ declare global {
 const DETECTOR_SHORT_LABELS: Record<string, string> = {
   integrity: 'Повреждение файла',
   label_quality: 'Подмена меток',
+  ood: 'Вне тематики (OOD)',
   visual_anomaly: 'Визуальная аномалия',
   duplicates: 'Дубликат',
   spectral: 'Спектральный анализ',
@@ -96,6 +97,7 @@ const DETECTOR_SHORT_LABELS: Record<string, string> = {
 const DETECTOR_FULL_LABELS: Record<string, string> = {
   integrity: 'Повреждение файла (Pillow)',
   label_quality: 'Подмена меток (Cleanlab)',
+  ood: 'Вне тематики (Deep k-NN OOD)',
   visual_anomaly: 'Визуальная аномалия (Isolation Forest)',
   duplicates: 'Дубликат (SHA-256)',
   spectral: 'Спектральный анализ',
@@ -187,6 +189,7 @@ export default function App() {
   const [datasetPath, setDatasetPath] = useState('')
   const [detectors, setDetectors] = useState<string[]>([
     'label_quality',
+    'ood',
     'visual_anomaly',
     'duplicates',
   ])
@@ -378,7 +381,7 @@ export default function App() {
       if (riskFilter === 'mid' && (i.risk == null || i.risk < 0.45 || i.risk >= 0.75)) return false
       if (q) {
         const hay =
-          `${i.file_name} ${i.file_path} ${i.class_name} ${i.predicted_label || ''} ${i.reasons || ''}`.toLowerCase()
+          `${i.file_name} ${i.file_path} ${i.class_name} ${i.predicted_label || ''} ${i.is_ood ? 'вне тематики ood' : ''} ${i.reasons || ''}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
@@ -768,14 +771,20 @@ export default function App() {
             <ArrowRight size={14} className="diff-arrow" aria-hidden="true" />
             <div
               className={`diff-col ${
-                item.predicted_label && item.predicted_label !== item.class_name ? 'pred' : ''
+                item.is_ood
+                  ? 'ood'
+                  : item.predicted_label && item.predicted_label !== item.class_name
+                    ? 'pred'
+                    : ''
               }`}
             >
-              <span>Прогноз модели (OOF)</span>
+              <span>{item.is_ood ? 'Оценка модели (OOD)' : 'Прогноз модели (OOF)'}</span>
               <b>
-                {item.predicted_label
-                  ? `${item.predicted_label} (${Math.round((item.predicted_prob || 0) * 100)}%)`
-                  : 'Совпадает / нет'}
+                {item.is_ood
+                  ? '→ вне тематики (OOD)'
+                  : item.predicted_label
+                    ? `${item.predicted_label} (${Math.round((item.predicted_prob || 0) * 100)}%)`
+                    : 'Совпадает / нет'}
               </b>
             </div>
           </div>
@@ -805,7 +814,10 @@ export default function App() {
         <div className="signal-list">
           {item.detections_detail && item.detections_detail.length > 0 ? (
             item.detections_detail.map((d, idx) => (
-              <div className="signal-card" key={`${d.detector_name}-${idx}`}>
+              <div
+                className={`signal-card ${d.detector_name === 'ood' || d.detector_name === 'integrity' ? 'danger' : ''}`}
+                key={`${d.detector_name}-${idx}`}
+              >
                 <div className="signal-card-head">
                   <span>{detFullName(d.detector_name)}</span>
                   <span>{Math.round((d.score || 0) * 100)}%</span>
@@ -1328,7 +1340,7 @@ export default function App() {
                     : 'Служба не подключена'}
                 </span>
               </div>
-              <small>Локально · Read-Only · v{health?.version || '0.3.1'}</small>
+              <small>Локально · Read-Only · v{health?.version || '0.3.2'}</small>
             </div>
           </aside>
 
@@ -1602,8 +1614,12 @@ export default function App() {
                               </div>
                               <div className="tile-class-line">
                                 <span>{i.class_name}</span>
-                                {i.predicted_label && i.predicted_label !== i.class_name && (
-                                  <span className="tile-pred">→ {i.predicted_label}</span>
+                                {i.is_ood ? (
+                                  <span className="tile-pred ood">→ вне тематики (OOD)</span>
+                                ) : (
+                                  i.predicted_label && i.predicted_label !== i.class_name && (
+                                    <span className="tile-pred">→ {i.predicted_label}</span>
+                                  )
                                 )}
                               </div>
                             </div>
@@ -1665,8 +1681,12 @@ export default function App() {
                                 <td>
                                   <div className="tile-class-line">
                                     <span className="tbl-class-name">{i.class_name}</span>
-                                    {i.predicted_label && i.predicted_label !== i.class_name && (
-                                      <span className="tile-pred">→ {i.predicted_label}</span>
+                                    {i.is_ood ? (
+                                      <span className="tile-pred ood">→ вне тематики (OOD)</span>
+                                    ) : (
+                                      i.predicted_label && i.predicted_label !== i.class_name && (
+                                        <span className="tile-pred">→ {i.predicted_label}</span>
+                                      )
                                     )}
                                   </div>
                                 </td>

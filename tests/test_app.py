@@ -8,7 +8,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
-from backend import features, main
+from backend import features, main, ood
 
 
 def make_dataset(root: Path, per_class: int = 8):
@@ -298,3 +298,111 @@ def test_embedding_cache_key_version_isolation(tmp_path, monkeypatch):
         if p.is_file()
     }
     assert snapshot_after == snapshot_before
+
+
+def test_ood_small_class_guard_and_mad_robustness():
+    rng = np.random.default_rng(7)
+    # Two tight clusters of 8 items + 1 tiny class (<3) + 1 far outlier in class A
+    base_a = np.zeros(16, dtype=np.float32)
+    base_a[0] = 1.0
+    base_b = np.zeros(16, dtype=np.float32)
+    base_b[1] = 1.0
+    alien_vec = np.zeros(16, dtype=np.float32)
+    alien_vec[2] = 1.0
+
+    vecs = []
+    recs = []
+    idx = 0
+    for i in range(8):
+        v = base_a + rng.normal(0, 0.015, size=16).astype(np.float32)
+        vecs.append(v)
+        recs.append({"id": idx + 1, "class_name": "alpha"})
+        idx += 1
+    vecs.append(alien_vec)
+    recs.append({"id": idx + 1, "class_name": "alpha"})
+    alien_id = idx + 1
+    idx += 1
+
+    for i in range(8):
+        v = base_b + rng.normal(0, 0.015, size=16).astype(np.float32)
+        vecs.append(v)
+        recs.append({"id": idx + 1, "class_name": "beta"})
+        idx += 1
+
+    # Class with < 3 samples must be safely skipped
+    for i in range(2):
+        v = np.zeros(16, dtype=np.float32)
+        v[3 + i] = 1.0
+        vecs.append(v)
+        recs.append({"id": idx + 1, "class_name": "tiny"})
+        idx += 1
+
+    X = np.vstack(vecs)
+    id_to_idx = {r["id"]: i for i, r in enumerate(recs)}
+    found = ood.detect_ood(recs, id_to_idx, X, "test_extractor")
+
+    flagged_ids = [d[0] for d in found]
+    assert flagged_ids == [alien_id]
+    _, det_name, score, _, meta = found[0]
+    assert det_name == "ood"
+    assert 0.78 <= score <= 0.92
+    assert meta["z_global"] >= 1.9 and meta["z_class"] >= 2.2
+
+
+def test_ood_detector_flags_alien_image_and_exposes_contract(tmp_path, monkeypatch):
+    data = tmp_path / "dataset"
+    make_dataset(data, per_class=10)
+
+    # Create a sharply alien high-contrast checkerboard texture inside cats
+    alien = Image.new("RGB", (64, 64), (0, 0, 0))
+    draw = ImageDraw.Draw(alien)
+    for y in range(0, 64, 4):
+        for x in range(0, 64, 4):
+            if (x // 4 + y // 4) % 2 == 0:
+                draw.rectangle((x, y, x + 3, y + 3), fill=(0, 255, 180))
+            else:
+                draw.rectangle((x, y, x + 3, y + 3), fill=(255, 0, 220))
+    alien.save(data / "train" / "cats" / "alien_ood.png")
+
+    monkeypatch.setattr(main, "DATA_DIR", tmp_path / "db")
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "db" / "test.sqlite3")
+
+    with TestClient(main.app) as client:
+        project = client.post("/api/projects", json={"name": "OOD QA", "dataset_path": str(data)}).json()
+        pid = project["id"]
+        assert client.post(f"/api/projects/{pid}/scan").status_code == 200
+
+        mods = client.get(f"/api/projects/{pid}/modules").json()
+        assert any(m["id"] == "ood" for m in mods)
+
+        started = client.post(
+            f"/api/projects/{pid}/analyze",
+            json={"detectors": ["label_quality", "ood", "visual_anomaly", "duplicates"], "contamination": 0.05, "cv_folds": 4},
+        )
+        assert started.status_code == 200
+        run = _wait_run(client, started.json()["id"])
+        assert run["status"] == "completed", run
+
+        items = client.get(f"/api/projects/{pid}/images").json()
+        alien_item = next(x for x in items if x["file_name"] == "alien_ood.png")
+        assert alien_item["is_ood"] is True
+        assert 0.78 <= alien_item["ood_score"] <= 0.92
+        assert alien_item["risk"] >= alien_item["ood_score"] >= 0.78
+        assert alien_item["ood_z_global"] >= 1.9
+        assert alien_item["ood_z_class"] >= 2.2
+        assert "ood" in (alien_item["detectors"] or "").split(",")
+
+        ood_detail = next(d for d in alien_item["detections_detail"] if d["detector_name"] == "ood")
+        assert ood_detail["metadata"]["method"] == "Deep k-NN OOD"
+
+        # Regular in-distribution samples should not receive false OOD flags
+        clean_ood = [x for x in items if x["file_name"] != "alien_ood.png" and x["is_ood"]]
+        assert not clean_ood
+
+        # Detector filter query must return the OOD image
+        filtered = client.get(f"/api/projects/{pid}/images?detector=ood").json()
+        assert [x["file_name"] for x in filtered] == ["alien_ood.png"]
+
+        csv_resp = client.get(f"/api/projects/{pid}/report.csv")
+        assert csv_resp.status_code == 200 and "is_ood" in csv_resp.text
+        assert client.get(f"/api/projects/{pid}/report.pdf").status_code == 200
