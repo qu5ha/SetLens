@@ -132,16 +132,12 @@
 
 ## 3. Типографика
 
-### Подключение Google Fonts (`index.html`)
+### Локальное офлайн-подключение шрифтов (без CDN)
 
-```html
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link
-  href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-  rel="stylesheet"
-/>
-```
+Шрифты **обязаны** грузиться локально из бандла, чтобы автономный `SetLens.exe` работал без доступа к интернету. Внешние `<link>` на Google Fonts / CDN в `index.html` и `@import url(https://...)` в CSS **запрещены**.
+
+- **Рекомендуемый способ:** установить пакеты через портативный Node (`.tools\node-v24.22.3-win-x64\npm.cmd install @fontsource/golos-text @fontsource/jetbrains-mono`) и импортировать нужные начертания (`400`, `500`, `600`, `700` для `Golos Text` и `400`, `500`, `600` для `JetBrains Mono`) в `src/main.tsx`.
+- **Альтернатива:** локальные файлы `.woff2` в `src/assets/fonts/` с подключением через `@font-face`.
 
 ### Шкала и роли
 
@@ -197,7 +193,7 @@
 
 ## 5. Компоненты: кнопки, инпуты, бейджи и состояния
 
-> При наличии поддержки стеком для базовых контролов (кнопки, инпуты, селекты, чекбоксы, модалки, табы) используются компоненты `shadcn/ui`, стилизованные через токены данного документа.
+> Фронтенд SetLens собран на React 19 + TypeScript и чистом CSS (без Tailwind CSS). **Tailwind и `shadcn/ui` не подключать** — базовые контролы (`Button`, `Input`, `Card`, `Badge`, `Modal`, `Tabs`) оформляются как переиспользуемые React-компоненты в `src/components/ui/` на чистом CSS с токенами `:root` данного документа.
 
 ### 5.1 Кнопки
 - **Размеры:** стандартная `height: 36px` (`padding: 0 14px`, в формах и основных действиях); компактная тулбарная `height: 32px` (`padding: 0 11px`); малая `height: 28px` (`padding: 0 9px`). Радиус — `--radius-sm` (`6px`).
@@ -232,7 +228,7 @@
 ## 6. Чек-лист проверки перед сдачей UI
 
 - [ ] Все цвета берутся только из CSS-токенов `DESIGN.md` (нет жёстко вписанных случайных HEX).
-- [ ] Подключены `Golos Text` и `JetBrains Mono`, шрифт `Inter` нигде не используется.
+- [ ] Шрифты `Golos Text` и `JetBrains Mono` подключены локально из бандла (`@fontsource/*` или `src/assets/fonts/`), шрифт `Inter` нигде не используется, а в `index.html` и CSS нет внешних CDN / Google Fonts.
 - [ ] Фон вокруг снимка в просмотрщике (`Lightbox` / `Focus Mode`) строго нейтральный `#181818` (`R = G = B`).
 - [ ] Нет фиолетово-синих градиентов, цветных теней и декоративных иконок у заголовков секций.
 - [ ] Формы создания проекта и настроек собраны в двухколоночной раскладке с карточками-секциями.
