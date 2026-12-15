@@ -46,7 +46,7 @@
 - **Демо-набор (`demo_dataset/`):** 242 HD-фото (4 класса цветов, 12 подмен, 1 кросс-дубликат, 1 битый файл) + тестовое фото `demo_test_photo/test_sunflower_put_in_roses.jpg`.
 - **Локальный пакет 6 HD-датасетов (`datasets/`, не отслеживается в Git):** 4 папочных (`01_flowers_folders`, `02_transport_folders`, `03_animals_folders`, `04_objects_folders`) и 2 CSV (`05_flowers_csv`, `06_transport_animals_csv`).
 - **Научная статья и воспроизводимый эксперимент (`article/`):** `article/Статья.docx` и `article/experiment/reproduce_experiment.py` на CIFAR-10 (50 000 train / 10 000 test; Recall до 89,2%, ROC-AUC 0,984, снижение FPR в 2,2×).
-- **Материалы к предзащите:** `Презентация_SetLens_v3.pptx` (12 слайдов, 16:9, актуализирована под `SetLens v0.3.2`: цель и задачи, схема ML-конвейера, `Letterbox` и `Deep k-NN OOD`, IDEF0/UML, стек, метрики CIFAR-10 и 6 HD-датасетов, свежие скриншоты светлой/тёмной тем Tri-Pane Studio и Focus Mode, планы развития), `РЕЧЬ_ПРЕДЗАЩИТА.md`, `ДЕМО_ПРЕПОДАВАТЕЛЮ.md`.
+- **Материалы к предзащите:** `Презентация_SetLens_v3.pptx` (12 слайдов, 16:9, актуализирована под `SetLens v0.3.2`: цель и задачи, схема ML-конвейера, `Letterbox` и `Deep k-NN OOD`, IDEF0/UML, стек, метрики CIFAR-10 и 6 HD-датасетов, свежие скриншоты светлой/тёмной тем Tri-Pane Studio и Focus Mode, планы развития), `РЕЧЬ_ПРЕДЗАЩИТА.md` (устный доклад строго под 12 слайдов + компактная шпаргалка к техническим вопросам комиссии), `ДЕМО_ПРЕПОДАВАТЕЛЮ.md`.
 
 ---
 
