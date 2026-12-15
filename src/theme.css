@@ -1129,22 +1129,29 @@
 }
 
 .verdict-btn {
-  height: 36px;
-  padding: 0 10px;
+  height: 38px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
   border: 1px solid var(--border);
   background: var(--bg-card);
   color: var(--text-primary);
   transition:
     background var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease),
-    color var(--t-fast) var(--ease);
+    color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.verdict-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .verdict-btn:disabled {
@@ -1152,71 +1159,71 @@
   cursor: not-allowed;
 }
 
-.verdict-btn.problem {
+.verdict-btn svg {
+  flex: none;
+  transition: color var(--t-fast) var(--ease);
+}
+
+.verdict-btn.problem svg { color: var(--danger); }
+.verdict-btn.ok svg { color: var(--ok); }
+.verdict-btn.defer svg { color: var(--text-muted); }
+
+.verdict-btn.problem:hover:not(:disabled):not(.chosen) {
   background: var(--danger-soft);
   border-color: var(--danger-border);
   color: var(--danger-text);
 }
-.verdict-btn.problem:hover:not(:disabled) {
-  background: var(--danger-soft-hover);
-  border-color: var(--danger);
-}
-.verdict-btn.problem.chosen {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--accent-ink);
-}
 
-.verdict-btn.ok {
+.verdict-btn.ok:hover:not(:disabled):not(.chosen) {
   background: var(--ok-soft);
   border-color: var(--ok-border);
   color: var(--ok-text);
 }
-.verdict-btn.ok:hover:not(:disabled) {
-  background: var(--ok-soft-hover);
-  border-color: var(--ok);
-}
-.verdict-btn.ok.chosen {
-  background: var(--ok);
-  border-color: var(--ok);
-  color: var(--accent-ink);
-}
 
-.verdict-btn.defer {
-  height: 32px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-.verdict-btn.defer:hover:not(:disabled) {
+.verdict-btn.defer:hover:not(:disabled):not(.chosen) {
   background: var(--bg-hover);
   border-color: var(--border-strong);
   color: var(--text-primary);
 }
+
+.verdict-btn.problem.chosen {
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
+  color: var(--solid-ink);
+  font-weight: 600;
+}
+
+.verdict-btn.ok.chosen {
+  background: var(--ok-solid);
+  border-color: var(--ok-solid);
+  color: var(--solid-ink);
+  font-weight: 600;
+}
+
 .verdict-btn.defer.chosen {
-  background: var(--neutral-soft);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.verdict-btn.chosen svg {
+  color: currentColor;
 }
 
 kbd {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-card);
-  border: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  opacity: 0.8;
+  margin-left: 2px;
 }
 
 .verdict-btn.chosen kbd {
-  background: var(--kbd-chosen-bg);
-  border-color: var(--kbd-chosen-border);
   color: inherit;
+  opacity: 0.78;
 }
 
 .reject-inline {

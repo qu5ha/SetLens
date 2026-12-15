@@ -40,12 +40,11 @@
   --accent-text: #1B4D7A;
   --accent-ink: #FFFFFF;
   --logo-bg: #1B4D7A;
-  --kbd-chosen-bg: rgba(255, 255, 255, 0.22);
-  --kbd-chosen-border: rgba(255, 255, 255, 0.35);
   --focus-ring: rgba(27, 77, 122, 0.24);
 
   /* Audit signal colors */
   --danger: #C93B3B;
+  --danger-solid: #C93B3B;
   --danger-hover: #AD2F2F;
   --danger-soft: #FCECEC;
   --danger-border: #F2C4C4;
@@ -59,10 +58,12 @@
   --warn-soft-hover: #FAEBD0;
 
   --ok: #257A4F;
+  --ok-solid: #257A4F;
   --ok-soft: #E9F6EF;
   --ok-border: #B7DFC8;
   --ok-text: #1B5E3C;
   --ok-soft-hover: #D8EFE2;
+  --solid-ink: #FFFFFF;
 
   --neutral-soft: #E8E4DC;
   --neutral-border: #D1CBC0;
@@ -141,12 +142,11 @@
   --accent-text: #8BC0EC;
   --accent-ink: #0E1419;
   --logo-bg: #1F4A73;
-  --kbd-chosen-bg: rgba(14, 20, 25, 0.16);
-  --kbd-chosen-border: rgba(14, 20, 25, 0.28);
   --focus-ring: rgba(78, 142, 198, 0.35);
 
   /* Audit signal colors tuned for WCAG AA contrast on dark surfaces */
   --danger: #E05C5A;
+  --danger-solid: #C23D3B;
   --danger-hover: #EB7270;
   --danger-soft: rgba(224, 92, 90, 0.15);
   --danger-border: rgba(224, 92, 90, 0.38);
@@ -160,10 +160,12 @@
   --warn-soft-hover: rgba(226, 163, 54, 0.24);
 
   --ok: #3EB478;
+  --ok-solid: #247A4F;
   --ok-soft: rgba(62, 180, 120, 0.15);
   --ok-border: rgba(62, 180, 120, 0.36);
   --ok-text: #86E0B1;
   --ok-soft-hover: rgba(62, 180, 120, 0.24);
+  --solid-ink: #FFFFFF;
 
   --neutral-soft: #202A32;
   --neutral-border: #31404C;
