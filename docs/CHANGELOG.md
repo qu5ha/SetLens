@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-- Реструктуризация проектной документации в `docs/` (`BACKLOG.md`, `COMPLETED.md`, `CHANGELOG.md`) и актуализация правил разработки в `AGENTS.md`.
+- Реструктуризация проектной документации в `docs/` (`BACKLOG.md`, `TASKS_SIMPLE.md`, `COMPLETED.md`, `CHANGELOG.md`), аудит открытых задач кодовой базы и актуализация правил разработки в `AGENTS.md`.
 
 ## [v0.3.2]
 
