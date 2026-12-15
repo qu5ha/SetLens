@@ -1,4 +1,4 @@
-Next ID: SL-011
+Next ID: SL-013
 
 # SetLens — Технический бэклог задач (`docs/BACKLOG.md`)
 
@@ -26,8 +26,14 @@ Next ID: SL-011
 - **SL-008 — Защита от параллельного запуска анализа проекта и замена `window.confirm` на UI-модалку.**
   В `backend/main.py`: запретить одновременный запуск двух `analyze_job` на один `project_id` (`409 Conflict` или отмена/блокировка) и ограничить рост in-memory словаря `run_jobs`. В `src/App.tsx`: заменить нативный `confirm(...)` при удалении проекта на стилизованный `Modal` из `src/components/ui/` с поддержкой светлой/тёмной тем (`DESIGN.md`) + `pytest` на защиту от дубля запуска.
 
-- **SL-009 — Серверная пагинация и декомпозиция `backend/main.py` и `src/App.tsx`.**
-  Перевести `src/App.tsx` с `GET /images?limit=5000` на уже существующий эндпоинт `/images/paged` (устранив тихую обрезку датасетов > 5 000 файлов); декомпозировать `src/App.tsx` (~1 987 строк) на компоненты в `src/components/` (`Sidebar`, `Stage`, `Inspector`, `SummaryPanel`) и вынести сканер/экспорт/отчёты из `backend/main.py` (~1 616 строк) в отдельные модули `backend/` с прогоном `pytest` и `npm.cmd run build`.
+- **SL-009 — Серверная пагинация галереи и таблицы через `/images/paged`.**
+  Перевести `src/App.tsx` с `GET /api/projects/{pid}/images?limit=5000` на уже существующий серверный эндпоинт `/api/projects/{pid}/images/paged` (с фильтрами `q`, `detector`, `status`, `class_name`, `limit`, `offset`), устранив тихую обрезку датасетов свыше 5 000 изображений; проверить `pytest` и сборку `.tools\node-v24.22.3-win-x64\npm.cmd run build`.
 
 - **SL-010 — Расширение покрытия `pytest` и стабилизация конфигурации сборки.**
   В `tests/test_app.py`: добавить тесты для `POST /api/runs/{rid}/cancel`, `GET /api/images/{id}/preview` (EXIF, `422` на битый файл, path traversal), `PATCH/DELETE /api/projects/{pid}` (каскадное удаление в SQLite без изменения датасета), `export.zip?exclude=confirmed_and_changed` и крайних случаев `labels.csv` (`;`-разделитель, пропавшие файлы, дубли строк, `imbalance_warning`). В `SetLens.spec`: убрать несуществующий hidden import `sklearn.neighbors._typedefs`; в `package.json`: зафиксировать конкретные версии зависимостей вместо `"latest"` для воспроизводимой офлайн-сборки.
+
+- **SL-011 — Декомпозиция фронтенда `src/App.tsx` на модульные компоненты.**
+  Разбить `src/App.tsx` (~1 987 строк) на изолированные компоненты в `src/components/` (`Sidebar`, `Stage`, `Inspector`, `SummaryPanel`) без изменения визуального дизайна и поведения по `DESIGN.md`; проверить сборку `.tools\node-v24.22.3-win-x64\npm.cmd run build` и обе темы (`light` и `dark`).
+
+- **SL-012 — Декомпозиция бэкенда `backend/main.py` на отдельные модули.**
+  Вынести из `backend/main.py` (~1 616 строк) сканер датасетов (`ImageFolder` / `labels.csv`), генерацию отчётов (`report.pdf` / `report.csv`) и экспорт (`export.zip`) в отдельные модули в `backend/` с сохранением всех API-контрактов, инвариантов Read-Only/SQLite и прогоном `.\.venv\Scripts\python.exe -m pytest -v`.
