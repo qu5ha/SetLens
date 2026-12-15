@@ -1,4 +1,4 @@
-/* ==================== BUTTON ==================== */
+/* Button */
 .ui-btn {
   display: inline-flex;
   align-items: center;
@@ -124,7 +124,7 @@
   width: 100%;
 }
 
-/* ==================== FORM FIELD & INPUTS ==================== */
+/* Form field and inputs */
 .ui-field {
   display: flex;
   flex-direction: column;
@@ -233,7 +233,7 @@
   box-shadow: 0 0 0 3px var(--danger-soft);
 }
 
-/* ==================== CARD ==================== */
+/* Card */
 .ui-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
@@ -272,7 +272,7 @@
   color: var(--text-secondary);
 }
 
-/* ==================== BADGE ==================== */
+/* Badge */
 .ui-badge {
   display: inline-flex;
   align-items: center;
@@ -323,7 +323,7 @@
   color: var(--danger-text);
 }
 
-/* ==================== TABS (SEGMENTED) ==================== */
+/* Segmented tabs */
 .ui-tabs {
   display: inline-flex;
   align-items: center;
@@ -373,7 +373,7 @@
   cursor: not-allowed;
 }
 
-/* ==================== MODAL ==================== */
+/* Modal */
 .ui-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -521,7 +521,19 @@
   }
 }
 
-/* ==================== EMPTY STATE & SKELETON ==================== */
+@media (max-width: 640px) {
+  .ui-modal-backdrop {
+    padding: var(--space-3);
+  }
+  .ui-modal__head,
+  .ui-modal__body,
+  .ui-modal__footer {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+}
+
+/* Empty state and skeleton */
 .ui-empty {
   width: min(520px, 100%);
   margin: 0 auto;

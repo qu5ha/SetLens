@@ -1,15 +1,15 @@
-/* SetLens — Tri-Pane Studio Layout (DESIGN.md: Linen & Prussian Blue) */
+/* Tri-pane studio shell */
 
 .studio {
   display: grid;
   grid-template-rows: 52px minmax(0, 1fr);
-  height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  width: 100%;
   overflow: hidden;
   background: var(--bg-canvas);
 }
 
-/* ==================== TOP STUDIO BAR ==================== */
+/* Top bar */
 .top-bar {
   display: flex;
   align-items: center;
@@ -161,7 +161,7 @@
   transition: width 250ms var(--ease);
 }
 
-/* ==================== TRI-PANE WORKSPACE ==================== */
+/* Tri-pane workspace */
 .workspace {
   display: grid;
   grid-template-columns: 268px minmax(0, 1fr) 372px;
@@ -169,7 +169,7 @@
   overflow: hidden;
 }
 
-/* ==================== LEFT NAVIGATION RAIL ==================== */
+/* Left navigation rail */
 .rail-left {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
@@ -357,7 +357,7 @@
   color: var(--text-muted);
 }
 
-/* ==================== CENTER STAGE ==================== */
+/* Center stage */
 .stage {
   display: flex;
   flex-direction: column;
@@ -510,7 +510,7 @@
   padding: var(--space-4) var(--space-5);
 }
 
-/* ==================== VISUAL PHOTO GALLERY GRID (U06: Full-Frame Contain) ==================== */
+/* Photo gallery grid (full-frame contain on achromatic matte) */
 .photo-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
@@ -548,7 +548,7 @@
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
-/* U06: нейтральная ахроматическая подложка #E6E6E6 и показ фото целиком */
+/* Achromatic matte and contain fit so portrait and panoramic photos never crop */
 .tile-thumb {
   position: relative;
   aspect-ratio: 4 / 3;
@@ -712,16 +712,17 @@
   gap: 6px;
 }
 
-/* ==================== COMPACT TABLE VIEW ==================== */
+/* Compact table view */
 .table-wrap {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-card);
-  overflow: hidden;
+  overflow-x: auto;
 }
 
 .data-table {
   width: 100%;
+  min-width: 620px;
   table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
@@ -780,7 +781,6 @@
   flex: 1;
 }
 
-/* U06: миниатюры в таблице тоже целиком на нейтральной подложке #E6E6E6 */
 .tbl-file img {
   width: 42px;
   height: 32px;
@@ -838,7 +838,7 @@
   color: var(--text-muted);
 }
 
-/* ==================== ONBOARDING / EMPTY STAGE ==================== */
+/* Onboarding and empty states */
 .onboard-stage {
   flex: 1;
   display: grid;
@@ -863,7 +863,7 @@
   padding: 40px var(--space-4);
 }
 
-/* ==================== RIGHT CONTEXTUAL INSPECTOR PANE ==================== */
+/* Right contextual inspector */
 .inspector {
   background: var(--bg-canvas);
   border-left: 1px solid var(--border);
@@ -892,7 +892,7 @@
   gap: var(--space-3);
 }
 
-/* U06: фикс сжатия/обрезки в правом инспекторе — flex-shrink: 0 + contain на #E6E6E6 */
+/* Prevent flex compression in inspector scroll and show full image without cropping */
 .insp-preview {
   position: relative;
   flex: 0 0 auto;
@@ -1148,33 +1148,33 @@
   cursor: not-allowed;
 }
 
-.verdict-btn.yes {
+.verdict-btn.problem {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+.verdict-btn.problem:hover:not(:disabled) {
+  background: var(--danger-soft-hover);
+  border-color: var(--danger);
+}
+.verdict-btn.problem.chosen {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--accent-ink);
+}
+
+.verdict-btn.ok {
   background: var(--ok-soft);
   border-color: var(--ok-border);
   color: var(--ok-text);
 }
-.verdict-btn.yes:hover:not(:disabled) {
+.verdict-btn.ok:hover:not(:disabled) {
   background: var(--ok-soft-hover);
   border-color: var(--ok);
 }
-.verdict-btn.yes.chosen {
+.verdict-btn.ok.chosen {
   background: var(--ok);
   border-color: var(--ok);
-  color: var(--accent-ink);
-}
-
-.verdict-btn.no {
-  background: var(--warn-soft);
-  border-color: var(--warn-border);
-  color: var(--warn-text);
-}
-.verdict-btn.no:hover:not(:disabled) {
-  background: var(--warn-soft-hover);
-  border-color: var(--warn);
-}
-.verdict-btn.no.chosen {
-  background: var(--warn);
-  border-color: var(--warn);
   color: var(--accent-ink);
 }
 
@@ -1190,9 +1190,9 @@
   color: var(--text-primary);
 }
 .verdict-btn.defer.chosen {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent);
+  background: var(--neutral-soft);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
 kbd {
@@ -1339,7 +1339,7 @@ kbd {
   color: var(--text-muted);
 }
 
-/* ==================== MODALITY STUB SCREEN (TEXT / AUDIO - M01) ==================== */
+/* Modality stub screens */
 .stub-screen {
   flex: 1;
   display: grid;
@@ -1409,7 +1409,7 @@ kbd {
   flex: none;
 }
 
-/* ==================== POPOVERS, MODALS & NEUTRAL PHOTO VIEWER ==================== */
+/* Export popover, modal internals, and achromatic photo viewer */
 .pop-anchor {
   position: relative;
 }
@@ -1462,80 +1462,55 @@ kbd {
   margin-top: 2px;
 }
 
-/* Временные стили модалок (вынесутся в модули на Этапе 3) */
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: var(--backdrop);
-  display: grid;
-  place-items: center;
-  padding: var(--space-5);
-  animation: fadeIn 140ms ease both;
+.modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.modal-box {
-  width: min(520px, 94vw);
-  max-height: 88vh;
-  overflow-y: auto;
-  padding: var(--space-5);
-  border-radius: var(--radius-lg);
-  background: var(--bg-card);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-modal);
-  animation: popIn 170ms var(--ease) both;
+.inline-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.modal-head {
+.inline-row > .ui-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.meta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.meta-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--space-4);
-}
-
-.modal-head h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--text-primary);
-}
-
-.field {
-  display: block;
-  margin-bottom: 14px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.field input[type='text'],
-.field input:not([type]) {
-  display: block;
-  width: 100%;
-  height: 36px;
-  margin-top: 6px;
-  padding: 0 11px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  color: var(--text-primary);
-  font-size: 13px;
-  outline: none;
-}
-.field input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--focus-ring);
-}
-
-.field-row {
-  display: flex;
   gap: var(--space-2);
-  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
 }
-.field-row input {
-  margin-top: 0;
-  flex: 1;
+
+.meta-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.meta-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.detector-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
 .check-card {
@@ -1546,7 +1521,6 @@ kbd {
   border-radius: var(--radius-sm);
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
-  margin-bottom: 8px;
   cursor: pointer;
   transition:
     border-color var(--t-fast) var(--ease),
@@ -1562,6 +1536,7 @@ kbd {
 .check-card input {
   margin-top: 3px;
   accent-color: var(--accent);
+  flex: none;
 }
 .check-card b {
   display: block;
@@ -1580,7 +1555,6 @@ kbd {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 6px;
 }
 .range-line input {
   flex: 1;
@@ -1594,65 +1568,7 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: 18px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-/* Строго нейтральный ахроматический просмотрщик фото (DESIGN.md 4.3: R = G = B) */
-.lightbox-box {
-  width: min(1080px, 94vw);
-  height: min(88vh, 800px);
-  border-radius: var(--radius-lg);
-  background: var(--bg-viewer-stage);
-  border: 1px solid var(--border-viewer);
-  box-shadow: var(--shadow-modal);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: popIn 160ms var(--ease) both;
-}
-
-.lightbox-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  background: var(--bg-viewer-chrome);
-  border-bottom: 1px solid var(--border-viewer);
-}
-
-.lightbox-head b {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-viewer);
-}
-.lightbox-head small {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-viewer-muted);
-}
-
-.lightbox-close {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-viewer-stage);
-  border: 1px solid var(--border-viewer);
-  color: var(--text-viewer);
-  display: grid;
-  place-items: center;
-  transition: background var(--t-fast) var(--ease);
-}
-.lightbox-close:hover {
-  background: var(--border-viewer);
-}
-
+/* Strictly achromatic R = G = B stage around photos in Lightbox and Focus Mode */
 .lightbox-canvas {
   flex: 1;
   min-height: 0;
@@ -1671,6 +1587,17 @@ kbd {
   height: auto;
   object-fit: contain;
   display: block;
+}
+
+.viewer-corrupt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: var(--text-viewer-muted);
+  font-size: 13px;
+  text-align: center;
 }
 
 .focus-split {
@@ -1732,7 +1659,6 @@ kbd {
 }
 
 .danger-zone {
-  margin-top: 14px;
   padding: 12px;
   border-radius: var(--radius-sm);
   background: var(--danger-soft);
@@ -1754,7 +1680,7 @@ kbd {
   opacity: 0.85;
 }
 
-/* Responsive tightening for smaller laptop windows (1024–1260px) */
+/* Compact laptop band (961-1260px) */
 @media (max-width: 1260px) {
   .top-bar { gap: 8px; padding: 0 12px; }
   .soon-tag { display: none; }
@@ -1763,4 +1689,59 @@ kbd {
   .workspace { grid-template-columns: 248px minmax(0, 1fr) 338px; }
   .stage-bar { gap: 6px; padding: 8px 12px; }
   .stage-scroll { padding: 12px 14px; }
+}
+
+/* Tablet and narrow window reflow (<= 960px) */
+@media (max-width: 960px) {
+  .studio {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .top-bar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+  .bar-center {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: flex-start;
+  }
+  .workspace {
+    grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    overflow-y: auto;
+  }
+  .inspector {
+    grid-column: 1 / -1;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    max-height: 46vh;
+  }
+  .focus-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(220px, 1fr) minmax(0, 1fr);
+  }
+  .focus-side {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}
+
+/* Narrow / mobile stack (<= 680px) */
+@media (max-width: 680px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(300px, 1fr) auto;
+  }
+  .rail-left {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    max-height: 220px;
+  }
+  .photo-grid {
+    grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  }
+  .danger-zone {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }

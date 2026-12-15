@@ -22,15 +22,17 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ScanSearch,
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Square,
-  Trash2,
   X,
   ZoomIn,
 } from 'lucide-react'
+import { NewProjectModal } from './components/NewProjectModal'
+import { ParamsModal } from './components/ParamsModal'
+import { PhotoViewerModal } from './components/PhotoViewerModal'
 import {
   Badge,
   Button,
@@ -44,6 +46,7 @@ import {
   Textarea,
   type BadgeTone,
 } from './components/ui'
+import { formatItemSpecs, type DetectorModule, type Item, type Project } from './types'
 
 const API_ROOT =
   import.meta.env.VITE_API_URL ||
@@ -63,45 +66,6 @@ type ViewMode = 'grid' | 'table'
 type InspectorTab = 'item' | 'summary'
 type SortKey = 'risk' | 'name' | 'class' | 'status'
 
-type Project = {
-  id: string
-  name: string
-  dataset_path: string | null
-  image_count: number
-  run_count: number
-  pending_reviews: number
-}
-
-type DetectorDetail = {
-  detector_name: string
-  score: number
-  reason: string
-  metadata: Record<string, any>
-}
-
-type Item = {
-  id: number
-  file_name: string
-  file_path: string
-  class_name: string
-  validation_status: string
-  risk: number | null
-  detectors: string | null
-  reasons: string | null
-  reasons_list?: string[]
-  detections_detail?: DetectorDetail[]
-  predicted_label?: string | null
-  predicted_prob?: number | null
-  given_prob?: number | null
-  self_confidence?: number | null
-  review_status: string | null
-  review_reason: string | null
-  review_comment?: string | null
-  width: number | null
-  height: number | null
-  size: number | null
-}
-
 declare global {
   interface Window {
     pywebview?: {
@@ -116,10 +80,18 @@ declare global {
   }
 }
 
-const DETECTOR_LABELS: Record<string, string> = {
+const DETECTOR_SHORT_LABELS: Record<string, string> = {
+  integrity: 'Повреждение файла',
+  label_quality: 'Подмена меток',
+  visual_anomaly: 'Визуальная аномалия',
+  duplicates: 'Дубликат',
+  spectral: 'Спектральный анализ',
+}
+
+const DETECTOR_FULL_LABELS: Record<string, string> = {
   integrity: 'Повреждение файла (Pillow)',
   label_quality: 'Подмена меток (Cleanlab)',
-  visual_anomaly: 'Визуальная аномалия',
+  visual_anomaly: 'Визуальная аномалия (Isolation Forest)',
   duplicates: 'Дубликат (SHA-256)',
   spectral: 'Спектральный анализ',
 }
@@ -154,13 +126,8 @@ async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const fmt = (n: number | undefined | null) => new Intl.NumberFormat('ru-RU').format(n || 0)
-const fmtSize = (bytes: number | null | undefined) => {
-  if (!bytes) return '—'
-  if (bytes < 1024) return `${bytes} Б`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`
-}
-const detName = (id: string) => DETECTOR_LABELS[id] || id
+const detShortName = (id: string) => DETECTOR_SHORT_LABELS[id] || id
+const detFullName = (id: string) => DETECTOR_FULL_LABELS[id] || id
 const riskTier = (r: number | null | undefined) =>
   r == null ? 'none' : r >= 0.75 ? 'high' : r >= 0.45 ? 'mid' : 'low'
 const statusTone = (status: string | null | undefined): BadgeTone => {
@@ -179,10 +146,9 @@ export default function App() {
   const [controlItems, setControlItems] = useState<Item[]>([])
   const [controlMeta, setControlMeta] = useState({ total_unflagged: 0, seed: 42 })
   const [runs, setRuns] = useState<any[]>([])
-  const [modules, setModules] = useState<any[]>([])
+  const [modules, setModules] = useState<DetectorModule[]>([])
   const [health, setHealth] = useState<any>(null)
 
-  // Workspace view & filter state
   const [smartView, setSmartView] = useState<SmartView>('flagged')
   const [viewMode, setViewMode] = useState<ViewMode>('grid')
   const [inspTab, setInspTab] = useState<InspectorTab>('item')
@@ -193,22 +159,19 @@ export default function App() {
   const [sortBy, setSortBy] = useState<SortKey>('risk')
   const [pageIdx, setPageIdx] = useState(0)
 
-  // Selected item stays right on the same screen (NO forced tab jump!)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [rejecting, setRejecting] = useState(false)
   const [rejectWhy, setRejectWhy] = useState('')
   const [rejectComment, setRejectComment] = useState('')
 
-  // Overlays & popovers
   const [newModal, setNewModal] = useState(false)
   const [newName, setNewName] = useState('')
   const [newPath, setNewPath] = useState('')
   const [paramsModal, setParamsModal] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
-  const [lightboxItem, setLightboxItem] = useState<Item | null>(null)
+  const [lightboxOpen, setLightboxOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
 
-  // Analysis parameters & live job state
   const [datasetPath, setDatasetPath] = useState('')
   const [detectors, setDetectors] = useState<string[]>([
     'label_quality',
@@ -293,7 +256,6 @@ export default function App() {
     }
   }, [project?.id])
 
-  // Background analysis polling
   useEffect(() => {
     if (job?.id && ['queued', 'running', 'cancelling'].includes(job.status)) {
       const timer = setInterval(
@@ -333,19 +295,16 @@ export default function App() {
     }
   }, [message, error])
 
-  // Reset pagination when filters change
   useEffect(() => {
     setPageIdx(0)
   }, [smartView, query, classFilter, detectorFilter, riskFilter, sortBy])
 
-  // Reset inline reject state when selection changes
   useEffect(() => {
     setRejecting(false)
     setRejectWhy('')
     setRejectComment('')
   }, [selectedId])
 
-  // Counts for left library rail
   const counts = useMemo(() => {
     let flagged = 0
     let pending = 0
@@ -417,7 +376,6 @@ export default function App() {
     return sorted
   }, [items, controlItems, smartView, query, classFilter, detectorFilter, riskFilter, sortBy])
 
-  // Auto-select first visible item when selection is missing from current list
   const selectedIndex = useMemo(() => {
     if (!filteredItems.length) return -1
     if (selectedId != null) {
@@ -444,7 +402,7 @@ export default function App() {
       if (!project || savingReview) return
       setSavingReview(true)
       try {
-        // Remember next item in current list so review flow feels effortless
+        // Capture next item before reload removes the reviewed item from pending views
         const curIdx = filteredItems.findIndex((x) => x.id === item.id)
         const nextCandidate =
           curIdx >= 0 && filteredItems.length > 1
@@ -474,12 +432,12 @@ export default function App() {
     [project, savingReview, filteredItems, loadProject]
   )
 
-  // Keyboard shortcuts across Workspace & Focus Mode
+  // Keep one global hotkey handler so modals and focus mode stay in sync
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (lightboxItem) {
-          setLightboxItem(null)
+        if (lightboxOpen) {
+          setLightboxOpen(false)
           return
         }
         if (focusMode) {
@@ -505,7 +463,7 @@ export default function App() {
       } else if (e.key === ' ' && !rejecting) {
         e.preventDefault()
         if (activeItem.validation_status !== 'corrupt') {
-          setLightboxItem((cur) => (cur ? null : activeItem))
+          setLightboxOpen((open) => !open)
         }
       } else if (e.key === '1' && !rejecting) {
         e.preventDefault()
@@ -525,7 +483,7 @@ export default function App() {
     modality,
     activeItem,
     rejecting,
-    lightboxItem,
+    lightboxOpen,
     focusMode,
     newModal,
     paramsModal,
@@ -536,7 +494,6 @@ export default function App() {
 
   const isRunning = scanning || (job && ['queued', 'running', 'cancelling'].includes(job.status))
 
-  // Unified 1-CLICK Scan + Analyze workflow (UX02)!
   async function runOneClickCheck(explicitPath?: string, targetProj?: Project) {
     const activeProj = targetProj || project
     if (!activeProj) return
@@ -693,7 +650,7 @@ export default function App() {
   if (detectorFilter !== 'all')
     activeFilters.push({
       key: 'd',
-      label: `Метод: ${detName(detectorFilter)}`,
+      label: `Метод: ${detShortName(detectorFilter)}`,
       clear: () => setDetectorFilter('all'),
     })
   if (riskFilter !== 'all')
@@ -718,7 +675,7 @@ export default function App() {
         {!inFocus && (
           <div
             className="insp-preview"
-            onClick={() => item.validation_status !== 'corrupt' && setLightboxItem(item)}
+            onClick={() => item.validation_status !== 'corrupt' && setLightboxOpen(true)}
             title="Нажмите или Space для увеличения"
           >
             {item.validation_status === 'corrupt' ? (
@@ -749,11 +706,7 @@ export default function App() {
                 {item.file_path}
               </div>
               <div className="insp-specs">
-                <span>
-                  {item.width || '?'}×{item.height || '?'} px
-                </span>
-                <span>·</span>
-                <span>{fmtSize(item.size)}</span>
+                <span>{formatItemSpecs(item)}</span>
               </div>
             </div>
             <div className="insp-step">
@@ -831,7 +784,7 @@ export default function App() {
             item.detections_detail.map((d, idx) => (
               <div className="signal-card" key={`${d.detector_name}-${idx}`}>
                 <div className="signal-card-head">
-                  <span>{detName(d.detector_name)}</span>
+                  <span>{detFullName(d.detector_name)}</span>
                   <span>{Math.round((d.score || 0) * 100)}%</span>
                 </div>
                 <div>{d.reason}</div>
@@ -840,7 +793,7 @@ export default function App() {
           ) : (
             <div className="signal-card neutral">
               {item.validation_status === 'corrupt'
-                ? 'Файл повреждён или имеет некорректный заголовок — изолирован при сканировании.'
+                ? 'Файл повреждён или имеет некорректный заголовок: изолирован при сканировании.'
                 : smartView === 'control'
                   ? 'Контрольный пример: детекторы не нашли нарушений. Проверьте визуально на скрытые пропуски.'
                   : 'Нарушений по выбранным детекторам не зафиксировано.'}
@@ -862,18 +815,18 @@ export default function App() {
                 <button
                   type="button"
                   disabled={savingReview}
-                  className={`verdict-btn yes ${item.review_status === 'confirmed' ? 'chosen' : ''}`}
+                  className={`verdict-btn problem ${item.review_status === 'confirmed' ? 'chosen' : ''}`}
                   onClick={() => submitReview(item, 'confirmed')}
                 >
-                  <Check size={14} /> Проблема <kbd>1</kbd>
+                  <AlertTriangle size={14} /> Проблема <kbd>1</kbd>
                 </button>
                 <button
                   type="button"
                   disabled={savingReview}
-                  className={`verdict-btn no ${item.review_status === 'rejected' ? 'chosen' : ''}`}
+                  className={`verdict-btn ok ${item.review_status === 'rejected' ? 'chosen' : ''}`}
                   onClick={() => setRejecting(true)}
                 >
-                  <X size={14} /> В порядке <kbd>2</kbd>
+                  <Check size={14} /> В порядке <kbd>2</kbd>
                 </button>
               </div>
               <button
@@ -936,7 +889,6 @@ export default function App() {
 
   return (
     <div className="studio" onClick={() => exportOpen && setExportOpen(false)}>
-      {/* ==================== TOP STUDIO BAR ==================== */}
       <header className="top-bar">
         <div className="bar-left">
           <div className="logo-lockup">
@@ -946,7 +898,6 @@ export default function App() {
             <strong>SetLens</strong>
           </div>
 
-          {/* Modality switcher (M01) */}
           <Tabs
             ariaLabel="Тип данных"
             value={modality}
@@ -1108,7 +1059,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* ==================== MAIN BODY ==================== */}
       {modality === 'text' ? (
         <main className="stub-screen">
           <div className="stub-card">
@@ -1125,13 +1075,13 @@ export default function App() {
             </p>
             <div className="stub-features">
               <div>
-                <Sparkles size={14} /> Форматы CSV / JSONL / Parquet (колонки text, label)
+                <FileText size={14} /> Форматы CSV / JSONL / Parquet (колонки text, label)
               </div>
               <div>
-                <Layers3 size={14} /> Локальные текстовые ONNX-эмбеддинги (MiniLM / E5) + 5-fold OOF Cleanlab
+                <Layers3 size={14} /> Локальные текстовые ONNX-эмбеддинги (MiniLM / E5) и 5-fold OOF Cleanlab
               </div>
               <div>
-                <ShieldCheck size={14} /> Поиск точных и нечётких дубликатов, 100% локально на CPU
+                <ShieldCheck size={14} /> Поиск точных и нечётких дубликатов локально на CPU
               </div>
             </div>
             <Button variant="primary" size="lg" onClick={() => setModality('images')}>
@@ -1150,18 +1100,18 @@ export default function App() {
             </div>
             <h2>Аудит аудио-датасетов (Audio)</h2>
             <p>
-              Перспективный модуль SetLens для проверки звуковых выборок и речевых корпусов на
+              Запланированный модуль SetLens для проверки звуковых выборок и речевых корпусов на
               повреждённые дорожки, тишину, клиппинг и ошибки разметки классов.
             </p>
             <div className="stub-features">
               <div>
-                <Sparkles size={14} /> Форматы WAV / FLAC / MP3 + метаданные (labels.csv)
+                <Mic size={14} /> Форматы WAV / FLAC / MP3 и метаданные (labels.csv)
               </div>
               <div>
-                <Layers3 size={14} /> Спектральные и нейросетевые аудио-эмбеддинги + Cleanlab OOF
+                <Layers3 size={14} /> Спектральные и нейросетевые аудио-эмбеддинги с Cleanlab OOF
               </div>
               <div>
-                <ShieldCheck size={14} /> Автоматическое выявление пустых записей, обрывов и дубликатов
+                <ShieldCheck size={14} /> Выявление пустых записей, обрывов и дубликатов
               </div>
             </div>
             <Button variant="primary" size="lg" onClick={() => setModality('images')}>
@@ -1171,7 +1121,6 @@ export default function App() {
         </main>
       ) : (
         <div className="workspace">
-          {/* ==================== LEFT LIBRARY RAIL ==================== */}
           <aside className="rail-left">
             <div className="rail-scroll">
               <div className="rail-section">
@@ -1321,9 +1270,10 @@ export default function App() {
                         key={d}
                         className={`rail-item ${detectorFilter === d ? 'active' : ''}`}
                         onClick={() => setDetectorFilter(detectorFilter === d ? 'all' : d)}
+                        title={detFullName(d)}
                       >
-                        <Sparkles size={13} />
-                        <span>{detName(d)}</span>
+                        <ScanSearch size={13} />
+                        <span>{detShortName(d)}</span>
                         <Badge pill mono>
                           {fmt(cnt)}
                         </Badge>
@@ -1349,7 +1299,6 @@ export default function App() {
             </div>
           </aside>
 
-          {/* ==================== CENTER STAGE ==================== */}
           <section className="stage">
             {loadingProjects ? (
               <div className="stage-scroll">
@@ -1575,9 +1524,12 @@ export default function App() {
                               setSelectedId(i.id)
                               setInspTab('item')
                             }}
-                            onDoubleClick={() =>
-                              i.validation_status !== 'corrupt' && setLightboxItem(i)
-                            }
+                            onDoubleClick={() => {
+                              if (i.validation_status !== 'corrupt') {
+                                setSelectedId(i.id)
+                                setLightboxOpen(true)
+                              }
+                            }}
                           >
                             <div className="tile-thumb">
                               {i.validation_status === 'corrupt' ? (
@@ -1651,9 +1603,12 @@ export default function App() {
                                   setSelectedId(i.id)
                                   setInspTab('item')
                                 }}
-                                onDoubleClick={() =>
-                                  i.validation_status !== 'corrupt' && setLightboxItem(i)
-                                }
+                                onDoubleClick={() => {
+                                  if (i.validation_status !== 'corrupt') {
+                                    setSelectedId(i.id)
+                                    setLightboxOpen(true)
+                                  }
+                                }}
                               >
                                 <td>
                                   <div className="tbl-file">
@@ -1737,7 +1692,6 @@ export default function App() {
             )}
           </section>
 
-          {/* ==================== RIGHT INSPECTOR PANE ==================== */}
           <aside className="inspector">
             <div className="insp-tabs">
               <Tabs
@@ -1897,282 +1851,68 @@ export default function App() {
         </div>
       )}
 
-      {/* ==================== FOCUS CULLING OVERLAY (Explicit only!) ==================== */}
-      {focusMode && activeItem && (
-        <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && setFocusMode(false)}>
-          <div className="lightbox-box" role="dialog" aria-modal="true" aria-label="Режим разбора очереди">
-            <div className="lightbox-head">
-              <div>
-                <b>Режим разбора очереди · {activeItem.file_name}</b>
-                <small>
-                  Клавиши: 1 — Проблема · 2 — В порядке · 3 — Отложить · ←/→ — Навигация · Esc —
-                  Выход
-                </small>
-              </div>
-              <button
-                type="button"
-                className="lightbox-close"
-                onClick={() => setFocusMode(false)}
-                aria-label="Закрыть режим разбора"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="focus-split">
-              <div className="lightbox-canvas">
-                {activeItem.validation_status === 'corrupt' ? (
-                  <div className="tile-corrupt">
-                    <AlertTriangle size={36} />
-                    <span>Файл повреждён или не декодируется</span>
-                  </div>
-                ) : (
-                  <img
-                    key={activeItem.id}
-                    src={`${API}/images/${activeItem.id}/preview`}
-                    alt={activeItem.file_name}
-                  />
-                )}
-              </div>
-              <div className="focus-side">{renderInspectorDetails(activeItem, true)}</div>
-            </div>
-          </div>
-        </div>
-      )}
+      <PhotoViewerModal
+        mode="focus"
+        open={focusMode && Boolean(activeItem)}
+        item={activeItem}
+        apiBase={API}
+        onClose={() => setFocusMode(false)}
+        sideContent={activeItem ? renderInspectorDetails(activeItem, true) : null}
+      />
 
-      {/* ==================== FULLSCREEN ZOOM LIGHTBOX ==================== */}
-      {lightboxItem && (
-        <div
-          className="backdrop"
-          onMouseDown={(e) => e.target === e.currentTarget && setLightboxItem(null)}
-        >
-          <div className="lightbox-box" role="dialog" aria-modal="true" aria-label="Просмотр изображения">
-            <div className="lightbox-head">
-              <div>
-                <b>{lightboxItem.file_name}</b>
-                <small>
-                  {lightboxItem.file_path} · {lightboxItem.width || '?'}×
-                  {lightboxItem.height || '?'} · {fmtSize(lightboxItem.size)}
-                </small>
-              </div>
-              <button
-                type="button"
-                className="lightbox-close"
-                onClick={() => setLightboxItem(null)}
-                aria-label="Закрыть просмотр"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="lightbox-canvas">
-              <img
-                src={`${API}/images/${lightboxItem.id}/preview`}
-                alt={lightboxItem.file_name}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      <PhotoViewerModal
+        mode="lightbox"
+        open={lightboxOpen && Boolean(activeItem)}
+        item={activeItem}
+        apiBase={API}
+        onClose={() => setLightboxOpen(false)}
+      />
 
-      {/* ==================== NEW PROJECT MODAL ==================== */}
-      {newModal && (
-        <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && setNewModal(false)}>
-          <div className="modal-box" role="dialog" aria-modal="true">
-            <div className="modal-head">
-              <h2>Новый проект</h2>
-              <Button variant="icon" size="md" onClick={() => setNewModal(false)} aria-label="Закрыть">
-                <X size={16} />
-              </Button>
-            </div>
-            <label className="field">
-              Название проекта
-              <input
-                autoFocus
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Например, Аудит датасета цветов"
-                onKeyDown={(e) => e.key === 'Enter' && createProject()}
-              />
-            </label>
-            <label className="field">
-              Папка датасета (необязательно)
-              <div className="field-row">
-                <input
-                  value={newPath}
-                  onChange={(e) => setNewPath(e.target.value)}
-                  placeholder="D:\datasets\my-images"
-                />
-                {hasDesktopBridge && (
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    onClick={async () => {
-                      const p = await window.pywebview?.api?.pick_folder?.()
-                      if (p) {
-                        setNewPath(p)
-                        if (!newName.trim()) {
-                          const baseName = p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || ''
-                          if (baseName) setNewName(baseName)
-                        }
-                      }
-                    }}
-                  >
-                    Обзор…
-                  </Button>
-                )}
-              </div>
-            </label>
-            <div className="modal-footer">
-              <Button variant="secondary" size="md" onClick={() => setNewModal(false)}>
-                Отмена
-              </Button>
-              <Button
-                variant="primary"
-                size="md"
-                loading={creatingProject}
-                disabled={!newName.trim()}
-                onClick={createProject}
-              >
-                {newPath.trim() ? 'Создать и проверить' : 'Создать проект'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <NewProjectModal
+        open={newModal}
+        name={newName}
+        path={newPath}
+        creating={creatingProject}
+        hasDesktopBridge={hasDesktopBridge}
+        onNameChange={setNewName}
+        onPathChange={setNewPath}
+        onPickFolder={async () => {
+          const p = await window.pywebview?.api?.pick_folder?.()
+          if (p) {
+            setNewPath(p)
+            if (!newName.trim()) {
+              const baseName = p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || ''
+              if (baseName) setNewName(baseName)
+            }
+          }
+        }}
+        onClose={() => setNewModal(false)}
+        onSubmit={createProject}
+      />
 
-      {/* ==================== PARAMETERS & SETTINGS MODAL ==================== */}
-      {paramsModal && project && (
-        <div
-          className="backdrop"
-          onMouseDown={(e) => e.target === e.currentTarget && setParamsModal(false)}
-        >
-          <div className="modal-box" role="dialog" aria-modal="true">
-            <div className="modal-head">
-              <h2>Параметры проверки и проекта</h2>
-              <Button variant="icon" size="md" onClick={() => setParamsModal(false)} aria-label="Закрыть">
-                <X size={16} />
-              </Button>
-            </div>
+      <ParamsModal
+        open={paramsModal && Boolean(project)}
+        project={project}
+        datasetPath={datasetPath}
+        modules={modules}
+        detectors={detectors}
+        cvFolds={cvFolds}
+        contamination={contamination}
+        isRunning={Boolean(isRunning)}
+        hasDesktopBridge={hasDesktopBridge}
+        onDatasetPathChange={setDatasetPath}
+        onPickFolder={() => pickFolderAndCheck(false)}
+        onToggleDetector={toggleDetector}
+        onCvFoldsChange={setCvFolds}
+        onContaminationChange={setContamination}
+        onRemoveProject={removeProject}
+        onClose={() => setParamsModal(false)}
+        onApplyAndRun={() => {
+          setParamsModal(false)
+          runOneClickCheck()
+        }}
+      />
 
-            <label className="field">
-              Путь к папке датасета (Read-Only)
-              <div className="field-row">
-                <input
-                  value={datasetPath}
-                  onChange={(e) => setDatasetPath(e.target.value)}
-                  placeholder="D:\datasets\my-images"
-                />
-                {hasDesktopBridge && (
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    onClick={() => pickFolderAndCheck(false)}
-                  >
-                    Обзор…
-                  </Button>
-                )}
-              </div>
-            </label>
-
-            <div className="field">
-              Активные методы обнаружения
-              <div style={{ marginTop: 6 }}>
-                {(modules.length
-                  ? modules
-                  : [
-                      {
-                        id: 'label_quality',
-                        name: 'Подмена меток (Cleanlab)',
-                        description: 'ResNet18 224×224 + L2Norm + 5-fold OOF LogisticRegression.',
-                      },
-                      {
-                        id: 'visual_anomaly',
-                        name: 'Визуальные аномалии (Isolation Forest)',
-                        description: 'Поиск статистических выбросов внутри классов (z ≥ 2.2).',
-                      },
-                      {
-                        id: 'duplicates',
-                        name: 'Полные дубликаты (SHA-256)',
-                        description: 'Точные и кросс-классовые дубликаты с OOF-выбором оригинала.',
-                      },
-                    ]
-                ).map((m: any) => (
-                  <label
-                    className={`check-card ${detectors.includes(m.id) ? 'on' : ''}`}
-                    key={m.id}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={detectors.includes(m.id)}
-                      onChange={() => toggleDetector(m.id)}
-                    />
-                    <div>
-                      <b>{m.name}</b>
-                      <small>{m.description}</small>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div className="field">
-              Фолды кросс-валидации (Cleanlab OOF)
-              <div className="range-line">
-                <input
-                  type="range"
-                  min="2"
-                  max="5"
-                  value={cvFolds}
-                  onChange={(e) => setCvFolds(Number(e.target.value))}
-                />
-                <b>{cvFolds}</b>
-              </div>
-            </div>
-
-            <div className="field">
-              Чувствительность Isolation Forest
-              <div className="range-line">
-                <input
-                  type="range"
-                  min="1"
-                  max="20"
-                  value={contamination}
-                  onChange={(e) => setContamination(Number(e.target.value))}
-                />
-                <b>{contamination}%</b>
-              </div>
-            </div>
-
-            <div className="danger-zone">
-              <div>
-                <b>Удалить проект «{project.name}»</b>
-                <small>Удалит только метаданные в SQLite. Папка датасета не затрагивается.</small>
-              </div>
-              <Button variant="danger" size="sm" onClick={removeProject}>
-                <Trash2 size={13} /> Удалить
-              </Button>
-            </div>
-
-            <div className="modal-footer">
-              <Button variant="secondary" size="md" onClick={() => setParamsModal(false)}>
-                Закрыть
-              </Button>
-              <Button
-                variant="primary"
-                size="md"
-                disabled={isRunning || !detectors.length || !datasetPath.trim()}
-                onClick={() => {
-                  setParamsModal(false)
-                  runOneClickCheck()
-                }}
-              >
-                <Play size={13} /> Применить и проверить
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== TOAST ==================== */}
       {(message || error) && (
         <div className={`toast ${error ? 'err' : ''}`}>
           <span>{error || message}</span>

@@ -1,10 +1,10 @@
-/* SetLens — Design System Tokens & Base Reset (DESIGN.md: Linen & Prussian Blue) */
+/* Design tokens and base reset (DESIGN.md: Linen & Prussian Blue) */
 :root {
-  /* ==================== ТИПОГРАФИКА ==================== */
+  /* Typography */
   --font-sans: 'Golos Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
 
-  /* ==================== ПОВЕРХНОСТИ (Лён) ==================== */
+  /* Linen surface ladder */
   --bg-canvas: #E7E4DC;
   --bg-sidebar: #F0EDE6;
   --bg-card: #FAF9F6;
@@ -12,7 +12,7 @@
   --bg-hover: #ECE8DF;
   --bg-active-nav: #FAF9F6;
 
-  /* ==================== НЕЙТРАЛЬНЫЙ ПРОСМОТРЩИК ФОТО (R = G = B) ==================== */
+  /* Achromatic viewer surfaces (R = G = B) to avoid color cast on dataset photos */
   --bg-viewer-stage: #181818;
   --bg-viewer-chrome: #202020;
   --border-viewer: #303030;
@@ -20,18 +20,18 @@
   --text-viewer-muted: #A3A3A3;
   --bg-media-matte: #E6E6E6;
 
-  /* ==================== ГРАНИЦЫ (1px Hairlines) ==================== */
+  /* Hairline borders */
   --border: #D3CEC3;
   --border-strong: #B8B1A3;
   --border-subtle: #E5E0D6;
 
-  /* ==================== ТЕКСТ ==================== */
+  /* Ink hierarchy */
   --text-primary: #1C232B;
   --text-secondary: #56606B;
   --text-muted: #626C77;
   --text-placeholder: #8C949E;
 
-  /* ==================== ГЛАВНЫЙ АКЦЕНТ (Берлинская лазурь) ==================== */
+  /* Primary Prussian blue accent */
   --accent: #1B4D7A;
   --accent-hover: #143C61;
   --accent-active: #0F2F4D;
@@ -40,7 +40,7 @@
   --accent-ink: #FFFFFF;
   --focus-ring: rgba(27, 77, 122, 0.24);
 
-  /* ==================== СИГНАЛЫ ДАННЫХ (Мягкие, некричащие) ==================== */
+  /* Audit signal colors */
   --danger: #C93B3B;
   --danger-hover: #AD2F2F;
   --danger-soft: #FCECEC;
@@ -64,14 +64,14 @@
   --neutral-border: #D1CBC0;
   --neutral-text: #4F5863;
 
-  /* ==================== РАДИУСЫ (Иерархия) ==================== */
+  /* Radii hierarchy */
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 12px;
   --radius-full: 9999px;
 
-  /* ==================== ОТСТУПЫ (Сетка 4px) ==================== */
+  /* 4px spacing scale */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -79,13 +79,13 @@
   --space-5: 20px;
   --space-6: 24px;
 
-  /* ==================== ТЕНИ (Только для всплывающих слоёв) ==================== */
+  /* Shadows reserved strictly for floating overlays */
   --shadow-none: none;
   --shadow-popover: 0 8px 24px rgba(28, 35, 43, 0.10), 0 1px 3px rgba(28, 35, 43, 0.06);
   --shadow-modal: 0 20px 48px rgba(20, 24, 28, 0.22), 0 2px 8px rgba(20, 24, 28, 0.08);
   --backdrop: rgba(20, 22, 24, 0.56);
 
-  /* ==================== АНИМАЦИЯ И ТАЙМИНГИ ==================== */
+  /* Motion */
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --t-fast: 130ms;
   --t-med: 200ms;
@@ -113,7 +113,6 @@ html, body, #root {
 }
 
 body {
-  min-width: 960px;
   line-height: 1.45;
 }
 
