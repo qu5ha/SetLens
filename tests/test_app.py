@@ -1,12 +1,14 @@
 import io
+import sqlite3
 import time
 import zipfile
 from pathlib import Path
 
+import numpy as np
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
-from backend import main
+from backend import features, main
 
 
 def make_dataset(root: Path, per_class: int = 8):
@@ -205,3 +207,94 @@ def test_rescan_preserves_auditor_reviews(tmp_path, monkeypatch):
         assert after[reviewed_item["file_path"]]["id"] == reviewed_item["id"]
         assert after[reviewed_item["file_path"]]["review_status"] == "confirmed"
         assert "train/cats/new_dropin.png" in after
+
+
+def test_letterbox_preprocessing_preserves_edges_and_pads_imagenet(tmp_path):
+    wide_path = tmp_path / "wide.png"
+    wide = Image.new("RGB", (320, 64), features.IMAGENET_PAD_RGB)
+    draw_w = ImageDraw.Draw(wide)
+    draw_w.rectangle((0, 0, 24, 63), fill=(255, 0, 0))
+    draw_w.rectangle((295, 0, 319, 63), fill=(0, 0, 255))
+    wide.save(wide_path)
+
+    tensor_w = features.preprocess_image_onnx(wide_path)
+    assert tensor_w.shape == (3, 224, 224)
+    assert tensor_w.dtype == np.float32
+    # Top and bottom letterbox bars should normalize near 0.0
+    assert float(np.max(np.abs(tensor_w[:, :40, :]))) < 0.03
+    assert float(np.max(np.abs(tensor_w[:, -40:, :]))) < 0.03
+    # Far-left red and far-right blue markers must survive without center-crop loss
+    assert tensor_w[0, 112, 2] > 1.8 and tensor_w[2, 112, 2] < -1.5
+    assert tensor_w[2, 112, 221] > 1.8 and tensor_w[0, 112, 221] < -1.5
+
+    tall_path = tmp_path / "tall.png"
+    tall = Image.new("RGB", (64, 320), features.IMAGENET_PAD_RGB)
+    draw_t = ImageDraw.Draw(tall)
+    draw_t.rectangle((0, 0, 63, 24), fill=(0, 255, 0))
+    draw_t.rectangle((0, 295, 63, 319), fill=(255, 255, 0))
+    tall.save(tall_path)
+
+    tensor_t = features.preprocess_image_onnx(tall_path)
+    assert tensor_t.shape == (3, 224, 224)
+    assert float(np.max(np.abs(tensor_t[:, :, :40]))) < 0.03
+    assert float(np.max(np.abs(tensor_t[:, :, -40:]))) < 0.03
+    assert tensor_t[1, 2, 112] > 1.8 and tensor_t[0, 2, 112] < -1.5
+    assert tensor_t[0, 221, 112] > 1.8 and tensor_t[1, 221, 112] > 1.8 and tensor_t[2, 221, 112] < -1.5
+
+
+def test_embedding_cache_key_version_isolation(tmp_path, monkeypatch):
+    assert features.MODEL_NAME_ONNX == "resnet18_onnx_224_lb"
+
+    data = tmp_path / "dataset"
+    make_dataset(data, per_class=4)
+    snapshot_before = {
+        p.relative_to(data).as_posix(): (p.stat().st_mtime_ns, p.read_bytes())
+        for p in sorted(data.rglob("*"))
+        if p.is_file()
+    }
+
+    db_dir = tmp_path / "db"
+    db_file = db_dir / "test.sqlite3"
+    monkeypatch.setattr(main, "DATA_DIR", db_dir)
+    monkeypatch.setattr(main, "DB_PATH", db_file)
+
+    sample_file = data / "train" / "cats" / "0.png"
+    sample_hash = main.fingerprint(sample_file)
+    stale_vec = np.full(512, 999.0, dtype=np.float32)
+
+    with TestClient(main.app) as client:
+        # Seed legacy CenterCrop cache entry to verify it is never mixed into Letterbox runs
+        main._cache_store([(sample_hash, "resnet18_onnx_224", stale_vec)])
+
+        project = client.post("/api/projects", json={"name": "Cache QA", "dataset_path": str(data)}).json()
+        pid = project["id"]
+        assert client.post(f"/api/projects/{pid}/scan").status_code == 200
+
+        started = client.post(
+            f"/api/projects/{pid}/analyze",
+            json={"detectors": ["label_quality"], "contamination": 0.05, "cv_folds": 2},
+        )
+        assert started.status_code == 200
+        run = _wait_run(client, started.json()["id"])
+        assert run["status"] == "completed", run
+
+        expected_model = features.MODEL_NAME_ONNX if features.is_onnx_available() else features.MODEL_NAME_FALLBACK
+        assert run["configuration"]["extractor"] == expected_model
+
+        with sqlite3.connect(db_file) as cx:
+            rows_cached = cx.execute(
+                "SELECT model_name, vector FROM embeddings WHERE file_hash=?",
+                (sample_hash,),
+            ).fetchall()
+        by_model = {m: np.frombuffer(v, dtype=np.float32) for m, v in rows_cached}
+        assert "resnet18_onnx_224" in by_model
+        assert expected_model in by_model
+        assert not np.allclose(by_model[expected_model], stale_vec)
+
+    # Dataset folder must remain strictly Read-Only
+    snapshot_after = {
+        p.relative_to(data).as_posix(): (p.stat().st_mtime_ns, p.read_bytes())
+        for p in sorted(data.rglob("*"))
+        if p.is_file()
+    }
+    assert snapshot_after == snapshot_before
