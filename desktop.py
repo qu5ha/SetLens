@@ -95,7 +95,7 @@ def main() -> None:
         width=1400,
         height=880,
         min_size=(1060, 680),
-        background_color="#0B0C0E",
+        background_color="#F2F0EB",
     )
     bridge.attach(window)
     try:
