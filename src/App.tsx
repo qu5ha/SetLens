@@ -19,6 +19,7 @@ import {
   LoaderCircle,
   Maximize2,
   Mic,
+  Moon,
   Play,
   Plus,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Square,
+  Sun,
   X,
   ZoomIn,
 } from 'lucide-react'
@@ -65,6 +67,9 @@ type SmartView =
 type ViewMode = 'grid' | 'table'
 type InspectorTab = 'item' | 'summary'
 type SortKey = 'risk' | 'name' | 'class' | 'status'
+type ThemeMode = 'light' | 'dark'
+
+const THEME_STORAGE_KEY = 'setlens-theme'
 
 declare global {
   interface Window {
@@ -138,6 +143,13 @@ const statusTone = (status: string | null | undefined): BadgeTone => {
 }
 
 export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light'
+    } catch {
+      return 'light'
+    }
+  })
   const [modality, setModality] = useState<Modality>('images')
   const [projects, setProjects] = useState<Project[]>([])
   const [project, setProject] = useState<Project | null>(null)
@@ -189,6 +201,17 @@ export default function App() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [hasDesktopBridge, setHasDesktopBridge] = useState(false)
+
+  useEffect(() => {
+    const root = document.documentElement
+    if (theme === 'dark') root.setAttribute('data-theme', 'dark')
+    else root.removeAttribute('data-theme')
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#11161A' : '#E7E4DC')
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme)
+    } catch {}
+  }, [theme])
 
   useEffect(() => {
     const checkBridge = () => {
@@ -1005,6 +1028,16 @@ export default function App() {
         )}
 
         <div className="bar-right">
+          <Button
+            variant="icon"
+            size="md"
+            aria-pressed={theme === 'dark'}
+            aria-label={theme === 'dark' ? 'Переключить на светлую тему' : 'Переключить на тёмную тему'}
+            title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+            onClick={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          </Button>
           {modality === 'images' && project && (
             <>
               <Button

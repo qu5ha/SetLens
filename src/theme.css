@@ -46,7 +46,7 @@
   width: 28px;
   height: 28px;
   border-radius: var(--radius-sm);
-  background: var(--accent);
+  background: var(--logo-bg);
   display: grid;
   place-items: center;
   flex: none;
@@ -139,7 +139,7 @@
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -207,7 +207,7 @@
 .rail-clear {
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .rail-clear:hover {
   text-decoration: underline;
@@ -455,6 +455,10 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
+.stage-select option {
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
 
 .stage-count {
   font-family: var(--font-mono);
@@ -484,7 +488,7 @@
   border-radius: var(--radius-full);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11.5px;
   font-weight: 500;
   transition: background var(--t-fast) var(--ease);
@@ -617,7 +621,7 @@
 .risk-tag.low {
   background: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Внутри миниатюры делаем плашку чуть контрастнее на светлом/тёмном фото */
@@ -1070,7 +1074,7 @@
 .risk-meter.mid i { background: var(--warn); }
 .risk-meter.mid { color: var(--warn-text); }
 .risk-meter.low i { background: var(--accent); }
-.risk-meter.low { color: var(--accent); }
+.risk-meter.low { color: var(--accent-text); }
 
 .risk-none {
   color: var(--text-muted);
@@ -1210,8 +1214,8 @@ kbd {
 }
 
 .verdict-btn.chosen kbd {
-  background: rgba(255, 255, 255, 0.22);
-  border-color: rgba(255, 255, 255, 0.35);
+  background: var(--kbd-chosen-bg);
+  border-color: var(--kbd-chosen-border);
   color: inherit;
 }
 
@@ -1302,7 +1306,7 @@ kbd {
 }
 .legend-high { color: var(--danger-text); }
 .legend-mid { color: var(--warn-text); }
-.legend-low { color: var(--accent); }
+.legend-low { color: var(--accent-text); }
 
 .path-chip {
   font-family: var(--font-mono);
@@ -1365,7 +1369,7 @@ kbd {
   border-radius: var(--radius-md);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   display: grid;
   place-items: center;
 }
@@ -1562,7 +1566,7 @@ kbd {
 }
 .range-line b {
   font-family: var(--font-mono);
-  color: var(--accent);
+  color: var(--accent-text);
   min-width: 36px;
   text-align: right;
   font-variant-numeric: tabular-nums;

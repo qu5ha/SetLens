@@ -173,6 +173,11 @@
   padding: 0 11px;
 }
 
+.ui-select option {
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
 .ui-input--sm,
 .ui-select--sm {
   height: 32px;
@@ -302,7 +307,7 @@
 .ui-badge--accent {
   background: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ui-badge--ok {
@@ -559,7 +564,7 @@
   border-radius: var(--radius-md);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   display: grid;
   place-items: center;
   margin-bottom: var(--space-1);
