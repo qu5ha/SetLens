@@ -1,5 +1,6 @@
 ﻿# Готовое собранное приложение (пересобирается скриптом dev/build_exe.ps1)
 /SetLens/
+/SetLens*.zip
 /release/
 /build/
 
