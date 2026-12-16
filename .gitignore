@@ -1,8 +1,20 @@
-﻿.venv/
-.tools/
-node_modules/
-dist/
-.setlens/
+﻿# Готовое собранное приложение (пересобирается скриптом dev/build_exe.ps1)
+/SetLens/
+/release/
+/build/
+
+# Локальные среды, зависимости и артефакты сборки в dev/
+dev/.venv/
+dev/.tools/
+dev/node_modules/
+dev/dist/
+dev/.setlens/
+dev/.pytest_cache/
+dev/build/
+dev/datasets/
+dev/models/*.onnx
+
+# Временные файлы Python / TypeScript / Office / SQLite
 __pycache__/
 .pytest_cache/
 *.py[cod]
@@ -11,10 +23,6 @@ __pycache__/
 *.sqlite
 *.sqlite3
 /docx_qa/
-/datasets/
 /data/
-/build/
-/release/
-models/*.onnx
 ~$*
 *.log

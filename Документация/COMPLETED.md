@@ -53,32 +53,30 @@
 ## 5. Структура репозитория
 
 ```text
-SetLens/
-├── backend/                      # FastAPI API, сканер ImageFolder/CSV, ML-ядро, отчёты PDF/CSV/ZIP
-│   ├── main.py                   # Сервер, SQLite, конвейер анализа и эндпоинты
-│   ├── features.py               # Letterbox-предобработка и пакетный ONNX-инференс ResNet18
-│   └── ood.py                    # Детектор чужеродных изображений Deep k-NN OOD
-├── src/                          # Фронтенд React 19 + TypeScript (Tri-Pane Studio)
-│   ├── App.tsx                   # Основная студия, инспектор, фильтры и горячие клавиши
-│   ├── components/               # NewProjectModal, ParamsModal, PhotoViewerModal и ui/
-│   ├── style.css / theme.css     # Токены светлой/тёмной тем (DESIGN.md) и адаптивная вёрстка
-│   └── types.ts                  # Контракты типов API
-├── tests/test_app.py             # 9 автотестов pytest
-├── scripts/                      # Экспорт ResNet18 в ONNX и генерация иконки приложения
-├── models/                       # Локальный ONNX-граф resnet18_features.onnx (в .gitignore)
-├── demo_dataset/                 # Встроенный демо-датасет (Цветы HD, 242 файла) + ground_truth.json
-├── demo_test_photo/              # Тестовое фото для живого показа подброса
-├── datasets/                     # 6 локальных HD-датасетов (в .gitignore)
-├── article/                      # Научная статья (Статья.docx) и эксперимент CIFAR-10
-├── docs/                         # Проектная и дипломная документация
-│   ├── BACKLOG.md                # Технический плоский список открытых задач SL-XXX (для агента)
-│   ├── TASKS_SIMPLE.md           # Зеркальный список тех же задач простым языком (для пользователя)
+SetLens/ (корень репозитория)
+├── SetLens/                      # Готовое автономное приложение (в .gitignore; собирается dev/build_exe.ps1)
+│   ├── SetLens.exe               # Исполняемый файл Windows (PyWebView + FastAPI + ONNX Runtime)
+│   ├── modules/                  # Встроенные библиотеки, dist/, модель ResNet18 ONNX и demo_dataset
+│   └── README.txt                # Короткая памятка по запуску
+├── Документация/                 # Материалы пользователя, ВКР и защиты
+│   ├── Презентация_SetLens_v3.pptx
+│   ├── РЕЧЬ_ПРЕДЗАЩИТА.md / ДЕМО_ПРЕПОДАВАТЕЛЮ.md
+│   ├── TASKS_SIMPLE.md           # Зеркальный список открытых задач SL-XXX простым языком
 │   ├── COMPLETED.md              # Актуальная архитектура и реализованный функционал
 │   ├── CHANGELOG.md              # История пользовательских изменений по версиям
-│   └── ...                       # Методические материалы и черновики глав ВКР
-├── desktop.py                    # Оболочка PyWebView + Uvicorn и нативные диалоги Windows
-├── SetLens.spec / build_exe.ps1  # Конфигурация и скрипт сборки release/SetLens/SetLens.exe
-├── DESIGN.md                     # Единственный источник правды по UI и CSS-токенам
+│   ├── Статья/                   # Научная статья (Статья.docx) и эксперимент CIFAR-10
+│   └── ВКР/                      # Методические материалы и черновики глав ВКР
+├── dev/                          # Исходный код, тесты, сборка и датасеты
+│   ├── backend/                  # FastAPI API, сканер ImageFolder/CSV, features.py, ood.py, main.py
+│   ├── src/                      # Фронтенд React 19 + TypeScript (Tri-Pane Studio)
+│   ├── tests/test_app.py         # 9 автотестов pytest
+│   ├── scripts/                  # Экспорт ResNet18 в ONNX и генерация иконки
+│   ├── demo_dataset/             # Встроенный демо-датасет (Цветы HD, 242 файла)
+│   ├── demo_test_photo/          # Тестовое фото для показа подброса
+│   ├── DESIGN.md                 # Единственный источник правды по UI и CSS-токенам
+│   ├── BACKLOG.md                # Технический плоский список открытых задач SL-XXX
+│   ├── desktop.py / SetLens.spec / build_exe.ps1
+│   └── (.venv, .tools, node_modules, dist, models, datasets — в .gitignore)
 ├── AGENTS.md                     # Правила работы агента, инварианты и Git-процесс
-└── README.md                     # Описание проекта и команды запуска/сборки
+└── README.md                     # Описание проекта и команды сборки
 ```
